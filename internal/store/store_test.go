@@ -1,7 +1,9 @@
 package store
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -81,5 +83,34 @@ func TestPutRejectsUnsafeIDs(t *testing.T) {
 	}
 	if err := s.Put("../escape", []byte(`{}`)); err == nil {
 		t.Fatal("a path-like match id was accepted")
+	}
+}
+
+// historySource serves each player their own list of match ids, newest first.
+type historySource struct {
+	fakeSource
+	histories map[string][]string
+}
+
+func (h *historySource) MatchIDs(platform, puuid string, start, count int) ([]string, error) {
+	return h.histories[puuid], nil
+}
+
+// The rate limit can stop a scout at any point, so it must not finish one
+// player before starting the next; and a match two players share is one fetch.
+func TestScoutTakesTurns(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &historySource{histories: map[string][]string{
+		"a": {"NA1_30", "NA1_25", "NA1_10"},
+		"b": {"NA1_25", "NA1_11"},
+	}}
+	if err := s.Scout(context.Background(), src, "na1", []string{"a", "b"}, 20, func(done, total int) {}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"NA1_30", "NA1_11", "NA1_25", "NA1_10"}; !slices.Equal(src.fetched, want) {
+		t.Errorf("fetched %v, want %v", src.fetched, want)
 	}
 }

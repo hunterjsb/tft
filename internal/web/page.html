@@ -1,6 +1,6 @@
 {{define "comps-head"}}<thead><tr><th>Comp</th><th class="wide-only">Levels</th><th>Games</th><th>Average place</th>{{if .MetaAvg}}<th class="wide-only">MetaTFT average</th>{{end}}</tr></thead>{{end}}
 {{define "comp-row"}}
-        <tr title="{{.Units}}">
+        <tr>
           <td class="comp-name">{{.Name}}</td>
           <td class="wide-only">{{.Style}}</td>
           <td class="comp-games"><span class="bar-area"><span class="bar" style="--length: {{.Length}}"></span><span class="bar-value">{{.Games}}<small>{{.Share}}</small></span></span></td>
@@ -15,42 +15,8 @@
 {{if .Reload}}<meta http-equiv="refresh" content="15">{{end}}
 <title>{{.Player}} · TFT</title>
 <style>
-  :root {
-    color-scheme: light;
-    --page: #f9f9f9;
-    --surface: #ffffff;
-    --ink: #191919;
-    --ink-2: #666666;
-    --grid: #e7e7e7;
-    --axis: #c2c2c2;
-    --border: rgba(11, 11, 11, 0.10);
-    --series: #257de0;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      color-scheme: dark;
-      --page: #0b0b0b;
-      --surface: #191919;
-      --ink: #efefef;
-      --ink-2: #9c9c9c;
-      --grid: #303030;
-      --axis: #474747;
-      --border: rgba(255, 255, 255, 0.10);
-      --series: #338ced;
-    }
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  body {
-    margin: 0;
-    background: var(--page);
-    color: var(--ink);
-    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-  }
+{{template "tokens"}}
   main { max-width: 920px; margin: 0 auto; padding: 32px 20px 48px; display: grid; gap: 16px; }
-  h1 { margin: 0; font-size: 22px; font-weight: 600; }
-  h2 { margin: 0; font-size: 15px; font-weight: 600; }
-  p { margin: 0; }
   .muted, figcaption p, .card > p, footer { color: var(--ink-2); font-size: 13px; }
   .ranks { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 4px; color: var(--ink-2); }
 
@@ -136,6 +102,7 @@
 <body>
 <main>
   <header>
+    <nav><a href="/" aria-current="page">History</a><a href="/lobby">Lobby</a></nav>
     <h1>{{.Player}}</h1>
     {{if .Ranks}}<p class="ranks">{{range .Ranks}}<span>{{.}}</span>{{end}}</p>{{end}}
   </header>

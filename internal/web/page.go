@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"cmp"
 	"embed"
 	"fmt"
@@ -17,10 +18,10 @@ import (
 	"github.com/hunterjsb/tft/internal/meta"
 )
 
-//go:embed page.html
+//go:embed *.html
 var pageFS embed.FS
 
-var pageTemplate = template.Must(template.ParseFS(pageFS, "page.html"))
+var templates = template.Must(template.ParseFS(pageFS, "*.html"))
 
 const (
 	rollingWindow  = 10 // games averaged into one point of the trend line
@@ -99,12 +100,12 @@ type comps struct {
 }
 
 type compRow struct {
-	Name, Style, Units string
-	Games              int
-	Share              string  // of the games covered
-	Avg                string  // the player's average place on it
-	Meta               string  // MetaTFT's average place; "" where it does not compare
-	Length             float64 // bar length as a fraction of the longest bar
+	Name, Style string
+	Games       int
+	Share       string  // of the games covered
+	Avg         string  // the player's average place on it
+	Meta        string  // MetaTFT's average place; "" where it does not compare
+	Length      float64 // bar length as a fraction of the longest bar
 }
 
 type gameRow struct {
@@ -113,7 +114,12 @@ type gameRow struct {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
+	switch r.URL.Path {
+	case "/":
+	case "/lobby":
+		s.serveLobby(w)
+		return
+	default:
 		http.NotFound(w, r)
 		return
 	}
@@ -122,11 +128,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 	games := analysis.History(s.account.PUUID, s.store.PlayerMatches(s.account.PUUID), model)
 	v := s.buildView(games, model, r.URL.Query().Get("mode"), r.URL.Query().Get("set"))
+	renderPage(w, "page.html", v)
+}
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := pageTemplate.Execute(w, v); err != nil {
-		log.Printf("render: %v", err)
+// renderPage writes a whole page or none of it: a template that fails halfway
+// must not leave half a page behind a 200.
+func renderPage(w http.ResponseWriter, name string, view any) {
+	var page bytes.Buffer
+	if err := templates.ExecuteTemplate(&page, name, view); err != nil {
+		log.Printf("render %s: %v", name, err)
+		http.Error(w, "the page could not be rendered", http.StatusInternalServerError)
+		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(page.Bytes())
 }
 
 func (s *Server) buildView(all []analysis.Game, model *meta.Model, wantMode, wantSet string) view {
@@ -428,7 +443,7 @@ func compsPlayed(games []analysis.Game, places int) comps {
 		}
 		style := "no clear comp"
 		if comp := use.Comp; comp != nil {
-			row.Name, row.Style, row.Units = comp.Name, comp.Style, strings.Join(comp.Units, ", ")
+			row.Name, row.Style = comp.Name, comp.Style
 			if c.MetaAvg && comp.AvgPlace > 0 {
 				row.Meta = fmt.Sprintf("%.2f", comp.AvgPlace)
 			}

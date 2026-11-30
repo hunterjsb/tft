@@ -19,6 +19,7 @@ type Game struct {
 	Placement int // 1 is best; in Double Up, the team's place
 	Places    int // places the lobby had: 8, or 4 teams in Double Up
 	Level     int
+	Units     []riot.UnitDto  // the final board
 	Traits    []riot.TraitDto // active traits, most units first
 	HasMeta   bool            // the game's set has a comp model
 	Comp      *meta.Comp      // the meta comp the final board was; nil when none fits
@@ -43,11 +44,12 @@ func History(puuid string, matches []*riot.MatchDto, model *meta.Model) []Game {
 		game := Game{
 			MatchID:   match.Metadata.MatchID,
 			Played:    time.UnixMilli(match.Info.GameDatetime),
-			Mode:      mode(match.Info),
+			Mode:      Mode(match.Info),
 			Set:       match.Info.TftSetNumber,
 			Placement: player.Placement,
 			Places:    8,
 			Level:     player.Level,
+			Units:     player.Units,
 		}
 		// Double Up reports partners as adjacent places: 1 and 2 are the winning team.
 		if match.Info.TftGameType == "pairs" {
@@ -112,17 +114,26 @@ func CompUses(games []Game) []CompUse {
 	return uses
 }
 
-func mode(info riot.InfoDto) string {
-	switch {
-	case info.TftGameType == "pairs":
+// Mode names the kind of game a match was.
+func Mode(info riot.InfoDto) string {
+	if info.TftGameType == "pairs" {
 		return "Double Up"
-	case info.TftGameType == "standard" && info.QueueID == 1100:
+	}
+	return QueueMode(info.QueueID)
+}
+
+// QueueMode names a queue. Riot's queue list names only these, so an unknown
+// one shows its id.
+func QueueMode(queue int) string {
+	switch queue {
+	case 1100:
 		return "Ranked"
-	case info.TftGameType == "standard" && info.QueueID == 1090:
+	case 1090:
 		return "Normal"
-	case info.QueueID == 1210:
+	case 1160:
+		return "Double Up"
+	case 1210:
 		return "Choncc's Treasure"
 	}
-	// Riot's queue list names no others, so an unknown one shows its id.
-	return fmt.Sprintf("Queue %d", info.QueueID)
+	return fmt.Sprintf("Queue %d", queue)
 }

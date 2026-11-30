@@ -12,8 +12,9 @@ Teamfight Tactics analysis from the Riot API: a web page of your own match histo
 | `internal/riot` | Riot API client: accounts, ranks, match history, live games, rate limiting |
 | `internal/store` | Finished matches kept on disk as Riot sent them |
 | `internal/meta` | MetaTFT's comp model, and which meta comp a final board is |
+| `internal/static` | Display names and icons for units, traits and items |
 | `internal/analysis` | Game history, player and lobby profiles built from matches |
-| `internal/web` | The history page |
+| `internal/web` | The history and lobby pages |
 | `internal/discord` | Slash commands and their embeds |
 | `internal/dotenv` | `.env` loader |
 
@@ -37,6 +38,14 @@ The first start downloads the player's whole match history, which the rate limit
 The page shows one mode and set at a time: games, average placement, top-4 and win rates, a rolling placement trend, the placement distribution and the list of games.
 
 For the current set it also names each final board after the meta comp it is closest to, and tallies the comps played. The comps come from [MetaTFT](https://www.metatft.com/comps), fetched once a day from the same endpoints its site uses; these are undocumented and may change.
+
+### Lobby
+
+http://127.0.0.1:8377/lobby puts the eight players of a lobby side by side: the live game when one is on, otherwise the last game played. For each player it fetches their last 20 games and shows the comps those boards were, each comp's share of the games ("likely to play"), how those comps level, and the recent boards with carries, items and traits. A cold lobby is about 150 requests, so the last histories arrive after the two-minute rate limit window turns over.
+
+For a finished game the forecast is the one that stood going in, shown next to what each player actually played. On eight players' histories the first pick was right about one game in five and the comp played was in the top three about two in five, so read it as tendencies, not a prediction.
+
+Names and icons come from [CommunityDragon](https://www.communitydragon.org/), refetched every three days. Riot's match records carry no augments, so the page has none to show.
 
 ## Run the bot
 

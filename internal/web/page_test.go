@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -81,9 +82,10 @@ func TestPageScopesEverythingToTheFilter(t *testing.T) {
 	}
 }
 
-// With a comp model, boards of its set are named and tallied by comp; boards
-// of other sets are not counted.
-func TestPageNamesComps(t *testing.T) {
+// brawlerModel is a Set 18 comp model with one comp, which every board the
+// put helper stores belongs to.
+func brawlerModel(t *testing.T) *meta.Model {
+	t.Helper()
 	model, err := meta.Parse(
 		[]byte(`{"cluster_info":{"cluster_details":{"tft_set":"TFTSet18","columns":1,"constants":{"traits":{"num_units":0.4}},
 			"column_mappings":{"DA_18_Brawler":{"value":0,"type":"trait"}},"trait_lookup":{"DA_18_Brawler":{"name":"Bruisers"}},
@@ -92,6 +94,13 @@ func TestPageNamesComps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return model
+}
+
+// With a comp model, boards of its set are named and tallied by comp; boards
+// of other sets are not counted.
+func TestPageNamesComps(t *testing.T) {
+	model := brawlerModel(t)
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -112,4 +121,69 @@ func TestPageNamesComps(t *testing.T) {
 			t.Errorf("page with a comp model is missing %s", want)
 		}
 	}
+}
+
+// With no game on, the lobby page shows the last game's players. Each
+// forecast is the one that stood going into that game, so the game itself
+// appears as what was played and not among the games it was forecast from.
+func TestLobbyReviewsTheLastGame(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range 3 {
+		put(t, st, n, "standard", 1100, 18, 2)
+	}
+	server := New(st, &riot.Account{PUUID: "me"}, "na1", "")
+	server.model = brawlerModel(t)
+	server.source = noHistory{}
+	server.live = func(platform, puuid string) (*riot.CurrentGameInfo, error) {
+		return nil, &riot.APIError{Status: http.StatusNotFound}
+	}
+
+	page := serve(t, server, "lobby")
+	// Two players, each with the game played and the two before it.
+	if boards := strings.Count(page, `class="board"`); boards != 6 {
+		t.Errorf("lobby page shows %d boards, want 6", boards)
+	}
+	if !strings.Contains(page, `<span class="lean-name">Bruisers</span>`) || strings.Count(page, "Last 2 games") != 2 {
+		t.Errorf("lobby page does not forecast Bruisers from the two earlier games for both players")
+	}
+}
+
+// With a game on, the lobby is its players, own player first, and every
+// stored game counts toward the forecasts: none of them is the game on.
+func TestLobbyShowsTheLiveGame(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range 3 {
+		put(t, st, n, "standard", 1100, 18, 2)
+	}
+	server := New(st, &riot.Account{PUUID: "me"}, "na1", "")
+	server.model = brawlerModel(t)
+	server.source = noHistory{}
+	server.live = func(platform, puuid string) (*riot.CurrentGameInfo, error) {
+		return &riot.CurrentGameInfo{GameID: 7, GameQueueConfigID: 1100, Participants: []riot.CurrentGameParticipant{{PUUID: "them"}, {PUUID: "me"}}}, nil
+	}
+
+	page := serve(t, server, "lobby")
+	if strings.Count(page, "Last 3 games") != 2 || strings.Count(page, `class="board"`) != 6 {
+		t.Errorf("live lobby does not show two players with three games each")
+	}
+	if self, other := strings.Index(page, `class="card player self"`), strings.Index(page, `class="card player"`); self < 0 || other < self {
+		t.Errorf("live lobby does not put the page's own player first")
+	}
+}
+
+// noHistory is a Riot with nothing to add to what is stored.
+type noHistory struct{}
+
+func (noHistory) MatchIDs(platform, puuid string, start, count int) ([]string, error) {
+	return nil, nil
+}
+
+func (noHistory) MatchJSON(id string) ([]byte, error) {
+	return nil, errors.New("no match " + id)
 }

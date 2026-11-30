@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hunterjsb/tft/internal/dotenv"
+	"github.com/hunterjsb/tft/internal/meta"
 	"github.com/hunterjsb/tft/internal/riot"
 )
 
@@ -124,5 +125,25 @@ func TestAnalyzePlayerLive(t *testing.T) {
 	}
 	if len(profile.CompPreference.FavoriteTraits) == 0 || len(profile.ItemPreference.FavoriteItems) == 0 {
 		t.Errorf("no traits or no items read from live matches: %+v", profile)
+	}
+}
+
+// A forecast is the player's last ForecastGames games, so a comp they have
+// moved on from drops out of it.
+func TestPredictLooksAtRecentGames(t *testing.T) {
+	then, now := &meta.Comp{ID: 1, Style: "Fast 8"}, &meta.Comp{ID: 2, Style: "Reroll at 7"}
+	games := []Game{{HasMeta: true, Comp: then}, {HasMeta: true, Comp: then}}
+	for range ForecastGames - 1 {
+		games = append(games, Game{HasMeta: true, Comp: now, Placement: 2, Places: 8})
+	}
+	games = append(games, Game{HasMeta: true}) // a board that was no comp
+	games = append(games, Game{Comp: then})    // a set with no model says nothing
+
+	f := Predict(games)
+	if f.Games != ForecastGames || len(f.Comps) != 1 || f.Comps[0].Comp != now || f.Comps[0].AvgPlace != 2 || f.Styles[0].Style != "Reroll" {
+		t.Fatalf("forecast = %+v", f)
+	}
+	if sum := f.Comps[0].Share + f.Unnamed; sum < 0.999 || sum > 1.001 {
+		t.Errorf("shares sum to %v", sum)
 	}
 }

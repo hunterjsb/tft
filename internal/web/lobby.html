@@ -1,0 +1,157 @@
+{{define "tile"}}{{if .URL}}<img class="tile cost-{{.Cost}}" src="{{.URL}}" alt="{{.Name}}" title="{{.Name}}" loading="lazy">{{else}}<span class="tile cost-{{.Cost}}" title="{{.Name}}">{{.Name}}</span>{{end}}{{end}}
+{{define "tile-small"}}{{if .URL}}<img class="tile small cost-{{.Cost}}" src="{{.URL}}" alt="{{.Name}}" title="{{.Name}}" loading="lazy">{{else}}<span class="tile small cost-{{.Cost}}" title="{{.Name}}"></span>{{end}}{{end}}
+{{define "named"}}{{range .}}{{if .Unit}}{{template "tile-small" .}}{{else}}<span class="trait bare" title="{{.Name}}">{{if .URL}}<img src="{{.URL}}" alt="{{.Name}}" loading="lazy">{{end}}</span>{{end}}{{end}}{{end}}
+{{define "board"}}
+      <div class="board">
+        <span class="place">{{.Place}}</span>
+        <div>
+          <div class="board-name">{{.Comp}}<small>{{.When}}</small></div>
+          <div class="carries">
+            {{range .Carries}}
+            <span class="carry">
+              <span class="stars">{{.Stars}}</span>
+              {{template "tile" .}}
+              <span class="items">{{range .Items}}{{if .URL}}<img src="{{.URL}}" alt="{{.Name}}" title="{{.Name}}" loading="lazy">{{end}}{{end}}</span>
+            </span>
+            {{end}}
+          </div>
+          <div class="traits">{{range .Traits}}<span class="trait" title="{{.Name}}">{{if .URL}}<img src="{{.URL}}" alt="{{.Name}}" loading="lazy">{{end}}{{.Count}}</span>{{end}}</div>
+        </div>
+      </div>{{end}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+{{if .Reload}}<meta http-equiv="refresh" content="{{.Reload}}">{{end}}
+<title>Lobby · {{.Player}} · TFT</title>
+<style>
+{{template "tokens"}}
+  main { max-width: 1900px; margin: 0 auto; padding: 24px 20px 48px; display: grid; gap: 14px; }
+  .muted, .card p, .lead { color: var(--ink-2); font-size: 13px; }
+  .lead { margin-top: 4px; }
+  .card { margin: 0; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  h3 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
+
+  .contested ul { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px 28px; }
+  .contested li { display: flex; align-items: center; gap: 6px; }
+  .contested li span.who { color: var(--ink-2); }
+
+  .players { display: grid; grid-template-columns: repeat(auto-fit, minmax(212px, 1fr)); gap: 12px; align-items: start; }
+  .player { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .player.self { border-color: var(--series); }
+  .player h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player h2 small { margin-left: 6px; font-weight: 400; font-size: 12px; color: var(--ink-2); }
+
+  .tile {
+    display: inline-block; width: 32px; height: 32px; border-radius: 6px; border: 2px solid var(--cost, var(--axis));
+    background: var(--grid); object-fit: cover; vertical-align: middle;
+  }
+  .tile.small { width: 22px; height: 22px; border-width: 1.5px; border-radius: 4px; }
+  span.tile { overflow: hidden; font-size: 8px; line-height: 28px; text-align: center; color: var(--ink-2); }
+  /* The game's own colours for a unit's cost, one to five gold. */
+  .cost-1 { --cost: #8d98a5; }
+  .cost-2 { --cost: #21a366; }
+  .cost-3 { --cost: #2f80e4; }
+  .cost-4 { --cost: #b455e0; }
+  .cost-5 { --cost: #e3a322; }
+  /* Trait icons are white glyphs, so their chip is dark in both themes. */
+  .trait {
+    display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 6px 0 3px; border-radius: 5px;
+    background: #2a2e37; color: #ffffff; font-size: 11px; font-weight: 600; vertical-align: middle;
+  }
+  .trait img { width: 16px; height: 16px; }
+  .trait.bare { padding: 0 3px; }
+
+  .lean { display: grid; gap: 5px; padding: 9px 0; border-top: 1px solid var(--grid); }
+  .lean:first-of-type { border-top: 0; padding-top: 0; }
+  .lean-head { display: flex; align-items: center; gap: 6px; }
+  .named { display: flex; gap: 3px; flex: none; }
+  .lean-name { flex: 1; min-width: 0; font-weight: 600; line-height: 1.2; }
+  .lean-head strong { font-variant-numeric: tabular-nums; }
+  .units { display: flex; flex-wrap: wrap; gap: 2px; }
+  .tendency { margin-top: 6px; }
+
+  .board { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 8px; padding: 9px 0; border-top: 1px solid var(--grid); }
+  .board:first-of-type { border-top: 0; padding-top: 0; }
+  .place { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .board-name { line-height: 1.25; }
+  .board-name small { display: block; color: var(--ink-2); font-size: 12px; }
+  .carries { display: flex; gap: 4px; margin-top: 6px; }
+  .carry { display: grid; justify-items: center; gap: 2px; width: 44px; }
+  .stars { height: 9px; font-size: 9px; line-height: 1; letter-spacing: -1px; color: var(--ink-2); }
+  .items { display: flex; gap: 1px; height: 14px; }
+  .items img { width: 14px; height: 14px; border-radius: 3px; }
+  .traits { display: flex; gap: 4px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <nav><a href="/">History</a><a href="/lobby" aria-current="page">Lobby</a></nav>
+    <h1>Lobby</h1>
+    <p class="lead">{{.Title}}{{if .Progress}} · {{.Progress}}{{end}}</p>
+    {{if .NoModel}}<p class="lead">MetaTFT's comps have not loaded yet, so boards cannot be named.</p>{{end}}
+  </header>
+
+  {{if .Contested}}
+  <section class="card contested">
+    <h2>Likely contested</h2>
+    <ul>
+      {{range .Contested}}
+      <li><span class="named">{{template "named" .Named}}</span><strong>{{.Name}}</strong><span class="who">{{.Players}}</span></li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
+
+  <section class="players">
+    {{range .Players}}
+    <article class="card player{{if .Self}} self{{end}}">
+      <header>
+        <h2 title="{{.Tag}}">{{.Name}}{{if .Self}}<small>you</small>{{end}}</h2>
+        <p>{{.Note}}</p>
+        {{if .Styles}}<p>{{.Styles}}</p>{{end}}
+      </header>
+
+      {{with .Played}}
+      <section>
+        <h3>Played this game</h3>
+        {{template "board" .}}
+      </section>
+      {{end}}
+
+      {{if or .Leans .Unnamed}}
+      <section>
+        <h3>Likely to play</h3>
+        {{range .Leans}}
+        <div class="lean">
+          <div class="lean-head">
+            <span class="named">{{template "named" .Named}}</span>
+            <span class="lean-name">{{.Name}}</span>
+            <strong>{{.Share}}</strong>
+          </div>
+          <p>{{.Detail}}</p>
+          {{if .Units}}<div class="units">{{range .Units}}{{template "tile-small" .}}{{end}}</div>{{end}}
+        </div>
+        {{end}}
+        {{if .Unnamed}}<p class="tendency">No clear comp in {{.Unnamed}} of those games</p>{{end}}
+      </section>
+      {{end}}
+
+      {{if .Recent}}
+      <section>
+        <h3>Recent games</h3>
+        {{range .Recent}}{{template "board" .}}{{end}}
+      </section>
+      {{end}}
+    </article>
+    {{end}}
+  </section>
+
+  {{if .Check}}<p class="muted">{{.Check}}</p>{{end}}
+  <p class="muted">"Likely" is each comp's share of the player's last 20 games this set. Comps from MetaTFT; icons from CommunityDragon.</p>
+</main>
+</body>
+</html>

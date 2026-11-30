@@ -1,6 +1,10 @@
 package store
 
-import "github.com/hunterjsb/tft/internal/riot"
+import (
+	"context"
+
+	"github.com/hunterjsb/tft/internal/riot"
+)
 
 // Riot's largest page of match ids.
 const pageSize = 200
@@ -60,6 +64,57 @@ func (s *Store) Refresh(src Source, platform, puuid string) (int, error) {
 		}
 	}
 	return s.fetch(src, missing, nil)
+}
+
+// Scout stores the newest count matches of each of several players. It
+// fetches in rounds, every player's newest missing match first, so that when
+// the rate limit cuts in each of them has about as many games as the others.
+// One player or match that fails does not stop the rest; the first error is
+// returned at the end.
+func (s *Store) Scout(ctx context.Context, src Source, platform string, puuids []string, count int, progress func(done, total int)) error {
+	var failed error
+	missing := make([][]string, len(puuids))
+	queued := make(map[string]bool) // lobby mates share matches
+	total := 0
+	for i, puuid := range puuids {
+		ids, err := src.MatchIDs(platform, puuid, 0, count)
+		if err != nil {
+			if failed == nil {
+				failed = err
+			}
+			continue
+		}
+		for _, id := range ids {
+			if !s.Has(id) && !queued[id] {
+				queued[id] = true
+				missing[i] = append(missing[i], id)
+				total++
+			}
+		}
+	}
+	progress(0, total)
+
+	done := 0
+	for round := range count {
+		for _, ids := range missing {
+			if round >= len(ids) {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			raw, err := src.MatchJSON(ids[round])
+			if err == nil {
+				err = s.Put(ids[round], raw)
+			}
+			if err != nil && failed == nil {
+				failed = err
+			}
+			done++
+			progress(done, total)
+		}
+	}
+	return failed
 }
 
 func (s *Store) fetch(src Source, ids []string, progress func(done, total int)) (int, error) {
