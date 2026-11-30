@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 )
 
@@ -23,18 +22,4 @@ func SetupCloseHandler(cleanupFunc func() error) {
 		}
 		os.Exit(0)
 	}()
-}
-
-// CleanMentions removes Discord mentions from a message
-func CleanMentions(content string, mentions []*User) string {
-	for _, user := range mentions {
-		content = strings.ReplaceAll(content, "<@"+user.ID+">", "")
-		content = strings.ReplaceAll(content, "<@!"+user.ID+">", "")
-	}
-	return strings.TrimSpace(content)
-}
-
-// User represents a Discord user for mention cleaning
-type User struct {
-	ID string
 }

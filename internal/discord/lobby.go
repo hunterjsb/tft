@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/hunterjsb/tft/internal/analysis"
 	"github.com/hunterjsb/tft/internal/riot"
 )
 
@@ -19,11 +20,7 @@ func (b *DiscordBot) handleLobbyCommand(s *discordgo.Session, i *discordgo.Inter
 		return
 	}
 
-	// Parse player parameters
-	params := ParsePlayerParams(i.ApplicationCommandData().Options)
-
-	// Look up player account and summoner info
-	playerResult, err := b.LookupPlayer(s, i, params)
+	playerResult, err := b.LookupPlayer(s, i)
 	if err != nil {
 		return // Error already sent to Discord
 	}
@@ -34,15 +31,7 @@ func (b *DiscordBot) handleLobbyCommand(s *discordgo.Session, i *discordgo.Inter
 		return // Error already sent to Discord
 	}
 
-	// Analyze the entire lobby
-	analyzer := riot.NewProfileAnalyzer()
-	lobby, err := analyzer.AnalyzeLobbyAggregated(gameInfo)
-	if err != nil {
-		b.sendError(s, i, "Analysis Error", fmt.Sprintf("Could not analyze lobby: %v", err))
-		return
-	}
-
-	embed := b.formatLobbyAnalysisEmbed(playerResult, gameInfo, lobby)
+	embed := b.formatLobbyAnalysisEmbed(playerResult, gameInfo, b.Analyzer.AnalyzeLobby(gameInfo))
 
 	if _, err := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
 		Embeds: &[]*discordgo.MessageEmbed{embed},
@@ -52,7 +41,7 @@ func (b *DiscordBot) handleLobbyCommand(s *discordgo.Session, i *discordgo.Inter
 }
 
 // formatLobbyAnalysisEmbed formats a lobby analysis into a Discord embed
-func (b *DiscordBot) formatLobbyAnalysisEmbed(playerResult *PlayerLookupResult, game *riot.CurrentGameInfo, lobby *riot.LobbyProfile) *discordgo.MessageEmbed {
+func (b *DiscordBot) formatLobbyAnalysisEmbed(playerResult *PlayerLookupResult, game *riot.CurrentGameInfo, lobby *analysis.LobbyProfile) *discordgo.MessageEmbed {
 	playerCount := len(game.Participants)
 
 	// Build contested traits summary (top 5)
@@ -64,7 +53,7 @@ func (b *DiscordBot) formatLobbyAnalysisEmbed(playerResult *PlayerLookupResult, 
 		}
 		var parts []string
 		for i := 0; i < top; i++ {
-			name := b.cleanTraitName(lobby.ContestedTraits[i].Name)
+			name := analysis.CleanName(lobby.ContestedTraits[i].Name)
 			percent := int(lobby.ContestedTraits[i].Frequency * 100)
 			if percent <= 0 {
 				percent = 1 // minimal indicator
@@ -93,21 +82,12 @@ func (b *DiscordBot) formatLobbyAnalysisEmbed(playerResult *PlayerLookupResult, 
 
 	// Build individual player lines
 	for idx, participant := range game.Participants {
-		// Find matching profile
-		var profile *riot.PlayerProfile
-		for _, p := range lobby.Profiles {
-			if p != nil && p.PUUID == participant.PUUID {
-				profile = p
-				break
-			}
-		}
-
 		playerLabel := fmt.Sprintf("Player %d", idx+1)
 		if participant.PUUID == you {
 			playerLabel = "You"
 		}
 
-		value := b.formatPlayerSummary(profile)
+		value := b.formatPlayerSummary(lobby.Profiles[idx])
 		fields = append(fields, &discordgo.MessageEmbedField{
 			Name:   fmt.Sprintf("👤 %s", playerLabel),
 			Value:  value,
@@ -142,7 +122,7 @@ func (b *DiscordBot) formatLobbyAnalysisEmbed(playerResult *PlayerLookupResult, 
 }
 
 // formatPlayerSummary creates a concise summary for a player's profile
-func (b *DiscordBot) formatPlayerSummary(p *riot.PlayerProfile) string {
+func (b *DiscordBot) formatPlayerSummary(p *analysis.PlayerProfile) string {
 	if p == nil || p.AnalyzedGames == 0 {
 		return "_No recent data_"
 	}
@@ -161,7 +141,7 @@ func (b *DiscordBot) formatPlayerSummary(p *riot.PlayerProfile) string {
 		if t.Name == "" {
 			continue
 		}
-		favTraits = append(favTraits, b.cleanTraitName(t.Name))
+		favTraits = append(favTraits, analysis.CleanName(t.Name))
 	}
 	fav := "Unknown"
 	if len(favTraits) > 0 {

@@ -7,7 +7,7 @@ import (
 	"unicode"
 
 	"github.com/bwmarrin/discordgo"
-	"github.com/hunterjsb/tft/internal/riot"
+	"github.com/hunterjsb/tft/internal/analysis"
 )
 
 // handlePlaystyleCommand handles the /playstyle command
@@ -20,18 +20,12 @@ func (b *DiscordBot) handlePlaystyleCommand(s *discordgo.Session, i *discordgo.I
 		return
 	}
 
-	// Parse player parameters
-	params := ParsePlayerParams(i.ApplicationCommandData().Options)
-
-	// Look up player account and summoner info
-	playerResult, err := b.LookupPlayer(s, i, params)
+	playerResult, err := b.LookupPlayer(s, i)
 	if err != nil {
 		return // Error already sent to Discord
 	}
 
-	// Analyze the player's playstyle using our profiling system
-	analyzer := riot.NewProfileAnalyzer()
-	profile, err := analyzer.AnalyzePlayer(playerResult.Account.PUUID)
+	profile, err := b.Analyzer.AnalyzePlayer(playerResult.Platform, playerResult.Account.PUUID)
 	if err != nil {
 		b.sendError(s, i, "Analysis Error", fmt.Sprintf("Could not analyze playstyle: %v", err))
 		return
@@ -47,7 +41,7 @@ func (b *DiscordBot) handlePlaystyleCommand(s *discordgo.Session, i *discordgo.I
 }
 
 // formatPlaystyleAnalysis formats the player profile into a Discord embed
-func (b *DiscordBot) formatPlaystyleAnalysis(playerResult *PlayerLookupResult, profile *riot.PlayerProfile) *discordgo.MessageEmbed {
+func (b *DiscordBot) formatPlaystyleAnalysis(playerResult *PlayerLookupResult, profile *analysis.PlayerProfile) *discordgo.MessageEmbed {
 	// Get color based on performance
 	embedColor := b.getColorByPerformance(profile.PlayStyle.AveragePlacement)
 
@@ -138,7 +132,7 @@ func (b *DiscordBot) getConsistencyDescription(score float64) string {
 }
 
 // formatFavoriteTraits formats the top favorite traits
-func (b *DiscordBot) formatFavoriteTraits(traits []riot.TraitFrequency, limit int) string {
+func (b *DiscordBot) formatFavoriteTraits(traits []analysis.TraitFrequency, limit int) string {
 	if len(traits) == 0 {
 		return "No data"
 	}
@@ -149,7 +143,7 @@ func (b *DiscordBot) formatFavoriteTraits(traits []riot.TraitFrequency, limit in
 			break
 		}
 
-		cleanName := b.cleanTraitName(trait.Name)
+		cleanName := analysis.CleanName(trait.Name)
 		percentage := trait.Frequency * 100
 
 		traitLines = append(traitLines, fmt.Sprintf("**%s** %.0f%%", cleanName, percentage))
@@ -163,7 +157,7 @@ func (b *DiscordBot) formatFavoriteTraits(traits []riot.TraitFrequency, limit in
 }
 
 // formatFavoriteUnits formats the top favorite units
-func (b *DiscordBot) formatFavoriteUnits(units []riot.UnitFrequency, limit int) string {
+func (b *DiscordBot) formatFavoriteUnits(units []analysis.UnitFrequency, limit int) string {
 	if len(units) == 0 {
 		return "No data"
 	}
@@ -174,7 +168,7 @@ func (b *DiscordBot) formatFavoriteUnits(units []riot.UnitFrequency, limit int) 
 			break
 		}
 
-		cleanName := b.cleanChampionName(unit.CharacterID)
+		cleanName := analysis.CleanName(unit.CharacterID)
 		percentage := unit.Frequency * 100
 
 		unitLines = append(unitLines, fmt.Sprintf("**%s** %.0f%%", cleanName, percentage))
@@ -187,7 +181,7 @@ func (b *DiscordBot) formatFavoriteUnits(units []riot.UnitFrequency, limit int) 
 	return strings.Join(unitLines, "\n")
 }
 
-// formatRecentForm formats recent game placements with emojis
+// formatRecentForm shows the eight most recent placements, newest last.
 func (b *DiscordBot) formatRecentForm(recentForm []int) string {
 	if len(recentForm) == 0 {
 		return "No recent games"
@@ -199,7 +193,6 @@ func (b *DiscordBot) formatRecentForm(recentForm []int) string {
 		formEmojis = append(formEmojis, fmt.Sprintf("%s%d", emoji, placement))
 	}
 
-	// Show most recent games first, but limit to 8 to fit in embed
 	if len(formEmojis) > 8 {
 		formEmojis = formEmojis[len(formEmojis)-8:]
 	}

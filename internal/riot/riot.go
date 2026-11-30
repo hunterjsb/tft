@@ -1,86 +1,70 @@
+// Package riot is a client for the Riot API methods a TFT product key can reach.
 package riot
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
-func GetAPIKey() string {
-	return os.Getenv("RIOT_API_KEY")
+var client = &http.Client{Timeout: 10 * time.Second}
+
+// APIError is a non-200 answer from Riot.
+type APIError struct {
+	Status int
 }
 
-func init() {
-	http.DefaultClient.Timeout = time.Second * 10
+func (e *APIError) Error() string {
+	return fmt.Sprintf("Riot API answered %d", e.Status)
 }
 
-// buildURL constructs a Riot API URL with the given base URL and endpoint
-func buildURL(baseURL, endpoint string) string {
-	return baseURL + endpoint
+// IsStatus reports whether err is a Riot answer with the given HTTP status.
+func IsStatus(err error, status int) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == status
 }
 
-// buildAmericasURL constructs a URL for the Americas region
-func buildAmericasURL(endpoint string) string {
-	return buildURL(RIOT_AMERICAS_URL, endpoint)
+// platformHost is one game server ("na1", "euw1"). It serves summoner and
+// spectator lookups.
+func platformHost(platform string) string {
+	return "https://" + strings.ToLower(platform) + ".api.riotgames.com"
 }
 
-// buildNA1URL constructs a URL for the NA1 region
-func buildNA1URL(endpoint string) string {
-	return buildURL(RIOT_NA1_URL, endpoint)
+// regionalHost is the continent host holding a platform's match history.
+// Asking the wrong continent is not an error: it answers 200 with no games.
+func regionalHost(platform string) string {
+	region := "americas"
+	switch strings.ToLower(platform) {
+	case "euw1", "eun1", "tr1", "ru", "me1":
+		region = "europe"
+	case "kr", "jp1":
+		region = "asia"
+	case "oc1", "sg2", "tw2", "vn2", "ph2", "th2":
+		region = "sea"
+	}
+	return "https://" + region + ".api.riotgames.com"
 }
 
-// buildRegionalURL constructs a URL for any region based on region code (for spectator API)
-func buildRegionalURL(region, endpoint string) string {
-	baseURL := GetRegionalURL(region)
-	return buildURL(baseURL, endpoint)
-}
-
-// buildRegionalRoutingURL constructs a URL for regional routing (for match history API)
-func buildRegionalRoutingURL(region, endpoint string) string {
-	baseURL := GetRegionalRoutingURL(region)
-	return buildURL(baseURL, endpoint)
-}
-
-// makeAPIRequest is a generic function that handles HTTP boilerplate for Riot API requests
-func makeAPIRequest(url string, result interface{}) error {
+func get(url string, result any) error {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	// The key rides in a header so a failed request's error text never carries it.
-	req.Header.Set("X-Riot-Token", GetAPIKey())
+	req.Header.Set("X-Riot-Token", os.Getenv("RIOT_API_KEY"))
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("API request failed with status %d", resp.StatusCode)
+		return &APIError{Status: resp.StatusCode}
 	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
-
-	return json.Unmarshal(body, result)
-}
-
-func GetAccountByRiotId(gameName, tagLine string) (*Account, error) {
-	endpoint := fmt.Sprintf("/riot/account/v1/accounts/by-riot-id/%s/%s", gameName, tagLine)
-	url := buildAmericasURL(endpoint)
-
-	var account Account
-	if err := makeAPIRequest(url, &account); err != nil {
-		return nil, err
-	}
-
-	return &account, nil
+	return json.NewDecoder(resp.Body).Decode(result)
 }

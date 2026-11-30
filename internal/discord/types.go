@@ -2,6 +2,7 @@ package discord
 
 import (
 	"github.com/bwmarrin/discordgo"
+	"github.com/hunterjsb/tft/internal/analysis"
 	"github.com/hunterjsb/tft/internal/riot"
 	"github.com/sashabaranov/go-openai"
 )
@@ -11,6 +12,7 @@ type DiscordBot struct {
 	Session         *discordgo.Session
 	Config          *Config
 	OpenAI          *OpenAIClient
+	Analyzer        *analysis.Analyzer // shared so its caches outlive one command
 	BotUserID       string
 	GuildID         string
 	Commands        []*discordgo.ApplicationCommand
@@ -22,7 +24,6 @@ type Config struct {
 	DiscordToken string
 	OpenAIToken  string
 	GuildID      string
-	ChannelID    string
 	MaxTokens    int
 	Temperature  float64
 }

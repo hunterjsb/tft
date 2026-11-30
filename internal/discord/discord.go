@@ -4,9 +4,27 @@ import (
 	"fmt"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/hunterjsb/tft/internal/analysis"
 )
 
-// Command definitions
+// playerOptions are the Riot ID fields every player command starts with.
+func playerOptions(extra ...*discordgo.ApplicationCommandOption) []*discordgo.ApplicationCommandOption {
+	return append([]*discordgo.ApplicationCommandOption{
+		{
+			Type:        discordgo.ApplicationCommandOptionString,
+			Name:        "gamename",
+			Description: "Player's Riot ID (e.g., 'mubs')",
+			Required:    true,
+		},
+		{
+			Type:        discordgo.ApplicationCommandOptionString,
+			Name:        "tagline",
+			Description: "Player's tagline (e.g., 'NA1', 'koala')",
+			Required:    true,
+		},
+	}, extra...)
+}
+
 var commands = []*discordgo.ApplicationCommand{
 	{
 		Name:        "chat",
@@ -23,104 +41,27 @@ var commands = []*discordgo.ApplicationCommand{
 	{
 		Name:        "tftrecent",
 		Description: "Get recent TFT games for a player",
-		Options: []*discordgo.ApplicationCommandOption{
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "gamename",
-				Description: "Player's Riot ID (e.g., 'mubs')",
-				Required:    true,
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "tagline",
-				Description: "Player's tagline (e.g., 'NA1', 'koala')",
-				Required:    true,
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "region",
-				Description: "Server region (NA1, BR1, EUW1, KR, etc. - leave blank to auto-detect)",
-				Required:    false,
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionInteger,
-				Name:        "count",
-				Description: "Number of games to show (1-10, default: 5)",
-				Required:    false,
-			},
-		},
+		Options: playerOptions(&discordgo.ApplicationCommandOption{
+			Type:        discordgo.ApplicationCommandOptionInteger,
+			Name:        "count",
+			Description: "Number of games to show (1-10, default: 5)",
+			Required:    false,
+		}),
 	},
 	{
 		Name:        "lastgame",
 		Description: "Get player's last TFT game with detailed info",
-		Options: []*discordgo.ApplicationCommandOption{
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "gamename",
-				Description: "Player's Riot ID (e.g., 'mubs')",
-				Required:    true,
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "tagline",
-				Description: "Player's tagline (e.g., 'NA1', 'koala')",
-				Required:    true,
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "region",
-				Description: "Server region (NA1, BR1, EUW1, KR, etc. - leave blank to auto-detect)",
-				Required:    false,
-			},
-		},
+		Options:     playerOptions(),
 	},
 	{
 		Name:        "playstyle",
 		Description: "Analyze a player's TFT playstyle and tendencies",
-		Options: []*discordgo.ApplicationCommandOption{
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "gamename",
-				Description: "Player's Riot ID (e.g., 'mubs')",
-				Required:    true,
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "tagline",
-				Description: "Player's tagline (e.g., 'NA1', 'koala')",
-				Required:    true,
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "region",
-				Description: "Server region (NA1, BR1, EUW1, KR, etc. - leave blank to auto-detect)",
-				Required:    false,
-			},
-		},
+		Options:     playerOptions(),
 	},
 	{
 		Name:        "lobby",
-		Description: "Analyze your current TFT lobby",
-		Options: []*discordgo.ApplicationCommandOption{
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "gamename",
-				Description: "Your Riot ID (e.g., 'mubs')",
-				Required:    true,
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "tagline",
-				Description: "Your tagline (e.g., 'NA1', 'koala')",
-				Required:    true,
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "region",
-				Description: "Server region (NA1, BR1, EUW1, KR, etc. - leave blank to auto-detect)",
-				Required:    false,
-			},
-		},
+		Description: "Analyze a player's current TFT lobby",
+		Options:     playerOptions(),
 	},
 }
 
@@ -137,6 +78,7 @@ func NewDiscordBot(config *Config) (*DiscordBot, error) {
 		Session:         session,
 		Config:          config,
 		OpenAI:          openAI,
+		Analyzer:        analysis.NewAnalyzer(),
 		GuildID:         config.GuildID,
 		CommandHandlers: make(map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate)),
 	}

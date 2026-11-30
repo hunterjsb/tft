@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/hunterjsb/tft/internal/analysis"
 	"github.com/hunterjsb/tft/internal/riot"
 )
 
 // handleTFTRecentCommand handles the /tftrecent command
 func (b *DiscordBot) handleTFTRecentCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	// Acknowledge the interaction immediately
 	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
 	}); err != nil {
@@ -20,40 +20,30 @@ func (b *DiscordBot) handleTFTRecentCommand(s *discordgo.Session, i *discordgo.I
 		return
 	}
 
-	// Parse player parameters
-	params := ParsePlayerParams(i.ApplicationCommandData().Options)
-
-	// Look up player account and summoner info
-	playerResult, err := b.LookupPlayer(s, i, params)
+	playerResult, err := b.LookupPlayer(s, i)
 	if err != nil {
 		return // Error already sent to Discord
 	}
 
-	// Parse count parameter
-	count := 5 // default
+	count := 5
 	for _, option := range i.ApplicationCommandData().Options {
 		if option.Name == "count" {
-			count = int(option.IntValue())
-			if count < 1 || count > 10 {
-				count = 5
+			if n := int(option.IntValue()); n >= 1 && n <= 10 {
+				count = n
 			}
-			break
 		}
 	}
 
-	// Get recent TFT match IDs
-	matchIDs, err := riot.GetTFTMatchIDsByPUUID(playerResult.Account.PUUID, 0, count, nil, nil)
+	matchIDs, err := riot.GetTFTMatchIDsByPUUID(playerResult.Platform, playerResult.Account.PUUID, 0, count)
 	if err != nil {
 		b.sendError(s, i, "API Error", "Error fetching match history from Riot API")
 		return
 	}
-
 	if len(matchIDs) == 0 {
 		b.sendError(s, i, "No Games Found", fmt.Sprintf("No TFT games found for `%s`", playerResult.GetDisplayName()))
 		return
 	}
 
-	// Format and send the response
 	embed := b.formatTFTMatches(playerResult, matchIDs)
 	if _, err := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
 		Embeds: &[]*discordgo.MessageEmbed{embed},
@@ -64,69 +54,42 @@ func (b *DiscordBot) handleTFTRecentCommand(s *discordgo.Session, i *discordgo.I
 
 // formatTFTMatches formats TFT match data into a single embed
 func (b *DiscordBot) formatTFTMatches(playerResult *PlayerLookupResult, matchIDs []string) *discordgo.MessageEmbed {
-	var gamesSummary []string
-	var gameData []GameData
-	avgPlacement := 0.0
-	top4Count := 0
-
-	for i, matchID := range matchIDs {
-		if i >= 5 { // Limit to 5 games
-			break
-		}
-
-		// Get detailed match data
+	var games []GameData
+	placements, topFours := 0, 0
+	for _, matchID := range matchIDs {
 		match, err := riot.GetTFTMatchByID(matchID)
 		if err != nil {
-			gamesSummary = append(gamesSummary, fmt.Sprintf("Game %d: Error loading", i+1))
 			continue
 		}
-
-		// Find the player's data in the match
-		var player *riot.ParticipantDto
-		for _, participant := range match.Info.Participants {
-			if participant.PUUID == playerResult.Account.PUUID {
-				player = &participant
-				break
-			}
-		}
-
+		player := match.Participant(playerResult.Account.PUUID)
 		if player == nil {
-			gamesSummary = append(gamesSummary, fmt.Sprintf("Game %d: Player not found", i+1))
 			continue
 		}
 
-		avgPlacement += float64(player.Placement)
+		placements += player.Placement
 		if player.Placement <= 4 {
-			top4Count++
+			topFours++
 		}
-
-		// Collect game data for AI analysis
-		data := GameData{
+		games = append(games, GameData{
 			Placement: player.Placement,
 			Level:     player.Level,
 			Traits:    player.Traits,
 			Units:     player.Units,
+		})
+	}
+
+	if len(games) == 0 {
+		return &discordgo.MessageEmbed{
+			Title:       "Error",
+			Description: "Could not load match data",
+			Color:       0xff0000,
 		}
-		gameData = append(gameData, data)
-
-		// Store temporary format for now
-		gamesSummary = append(gamesSummary, fmt.Sprintf("#%d L%d Analyzing...",
-			player.Placement, player.Level))
 	}
 
-	validGames := len(gamesSummary)
-	if validGames > 0 {
-		avgPlacement /= float64(validGames)
-	}
+	avgPlacement := float64(placements) / float64(len(games))
+	top4Rate := float64(topFours) / float64(len(games)) * 100
 
-	top4Rate := float64(top4Count) / float64(validGames) * 100
-
-	// Generate AI comp names for all games at once
-	if validGames > 0 && len(gameData) > 0 {
-		gamesSummary = b.generateAllCompNames(gameData)
-	}
-
-	embed := &discordgo.MessageEmbed{
+	return &discordgo.MessageEmbed{
 		Title: "Recent TFT Games",
 		Color: b.getColorByPerformance(avgPlacement),
 		Author: &discordgo.MessageEmbedAuthor{
@@ -141,14 +104,12 @@ func (b *DiscordBot) formatTFTMatches(playerResult *PlayerLookupResult, matchIDs
 			},
 			{
 				Name:   "Recent Games",
-				Value:  strings.Join(gamesSummary, "\n"),
+				Value:  strings.Join(b.generateAllCompNames(games), "\n"),
 				Inline: true,
 			},
 		},
 		Timestamp: time.Now().Format(time.RFC3339),
 	}
-
-	return embed
 }
 
 // getColorByPerformance returns color based on average placement
@@ -165,131 +126,87 @@ func (b *DiscordBot) getColorByPerformance(avgPlacement float64) int {
 	}
 }
 
-// generateAllCompNames uses AI to create comp names for all games in one call
+// generateAllCompNames returns one "#placement Llevel comp" line per game,
+// naming all the comps in a single LLM call.
 func (b *DiscordBot) generateAllCompNames(games []GameData) []string {
-	if b.OpenAI == nil || len(games) == 0 {
-		// Fallback without AI
-		result := make([]string, len(games))
-		for i, game := range games {
-			mainTrait := "Unknown"
-			for _, trait := range game.Traits {
-				if trait.TierCurrent > 0 {
-					mainTrait = b.cleanTraitName(trait.Name)
-					break
-				}
+	// Without the LLM, a comp is named after its first active trait.
+	names := make([]string, len(games))
+	for i, game := range games {
+		names[i] = "Unknown"
+		for _, trait := range game.Traits {
+			if trait.TierCurrent > 0 {
+				names[i] = analysis.CleanName(trait.Name)
+				break
 			}
-			result[i] = fmt.Sprintf("#%d L%d %s", game.Placement, game.Level, mainTrait)
 		}
-		return result
 	}
 
-	// Build detailed prompt with champions and items
+	if b.OpenAI != nil && len(games) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+
+		if response, err := b.OpenAI.GenerateResponse(ctx, compNamePrompt(games)); err == nil {
+			lines := strings.Split(strings.TrimSpace(response), "\n")
+			for i := range names {
+				names[i] = "Unknown"
+				if i >= len(lines) {
+					continue
+				}
+				name := strings.TrimSpace(lines[i])
+				// The model sometimes echoes the "Game N:" label.
+				if _, rest, found := strings.Cut(name, ":"); found {
+					name = strings.TrimSpace(rest)
+				}
+				if len(name) > 15 {
+					name = name[:15]
+				}
+				if name != "" {
+					names[i] = name
+				}
+			}
+		}
+	}
+
+	result := make([]string, len(games))
+	for i, game := range games {
+		result[i] = fmt.Sprintf("#%d L%d %s", game.Placement, game.Level, names[i])
+	}
+	return result
+}
+
+func compNamePrompt(games []GameData) string {
 	var prompt strings.Builder
 	prompt.WriteString("Create short 2-3 word TFT comp names. Include carry champion names when relevant. Respond with just the names, one per line:\n\n")
 
 	for i, game := range games {
-		prompt.WriteString(fmt.Sprintf("Game %d:\n", i+1))
+		fmt.Fprintf(&prompt, "Game %d:\n", i+1)
 
-		// Add traits
 		var activeTraits []string
 		for _, trait := range game.Traits {
 			if trait.TierCurrent > 0 {
-				cleanName := b.cleanTraitName(trait.Name)
-				activeTraits = append(activeTraits, fmt.Sprintf("%s%d", cleanName, trait.TierCurrent))
+				activeTraits = append(activeTraits, fmt.Sprintf("%s%d", analysis.CleanName(trait.Name), trait.TierCurrent))
 			}
 		}
-		prompt.WriteString(fmt.Sprintf("Traits: %s\n", strings.Join(activeTraits, ", ")))
+		fmt.Fprintf(&prompt, "Traits: %s\n", strings.Join(activeTraits, ", "))
 
-		// Add key champions (3-star and 2-star units)
 		var keyChamps []string
 		for _, unit := range game.Units {
-			cleanName := b.cleanChampionName(unit.CharacterID)
-			if unit.Tier >= 2 { // 2-star or higher
-				keyChamps = append(keyChamps, fmt.Sprintf("%s%d", cleanName, unit.Tier))
+			if unit.Tier >= 2 {
+				keyChamps = append(keyChamps, fmt.Sprintf("%s%d", analysis.CleanName(unit.CharacterID), unit.Tier))
 			}
 		}
 		if len(keyChamps) > 0 {
-			prompt.WriteString(fmt.Sprintf("Key Champions: %s\n", strings.Join(keyChamps, ", ")))
+			fmt.Fprintf(&prompt, "Key Champions: %s\n", strings.Join(keyChamps, ", "))
 		}
 		prompt.WriteString("\n")
 	}
 
 	prompt.WriteString("Examples: 'Jinx Sniper', 'Smolder Carry', 'Reroll Bruiser', 'Fast 9', 'Flex Board'. Focus on main carry champions.")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-
-	response, err := b.OpenAI.GenerateResponse(ctx, prompt.String())
-	if err != nil {
-		// Fallback without AI
-		result := make([]string, len(games))
-		for i, game := range games {
-			mainTrait := "Unknown"
-			for _, trait := range game.Traits {
-				if trait.TierCurrent > 0 {
-					mainTrait = b.cleanTraitName(trait.Name)
-					break
-				}
-			}
-			result[i] = fmt.Sprintf("#%d L%d %s", game.Placement, game.Level, mainTrait)
-		}
-		return result
-	}
-
-	// Parse AI response
-	compNames := strings.Split(strings.TrimSpace(response), "\n")
-
-	// Create final summaries
-	result := make([]string, len(games))
-	for i, game := range games {
-		if i < len(compNames) {
-			compName := strings.TrimSpace(compNames[i])
-			// Remove "Game X:" prefix if present
-			if colonIndex := strings.Index(compName, ":"); colonIndex != -1 {
-				compName = strings.TrimSpace(compName[colonIndex+1:])
-			}
-			// Limit length
-			if len(compName) > 15 {
-				compName = compName[:15]
-			}
-			if compName == "" {
-				compName = "Unknown"
-			}
-			result[i] = fmt.Sprintf("#%d L%d %s", game.Placement, game.Level, compName)
-		} else {
-			result[i] = fmt.Sprintf("#%d L%d Unknown", game.Placement, game.Level)
-		}
-	}
-
-	return result
-}
-
-// cleanTraitName removes API prefixes and makes trait names user-friendly
-func (b *DiscordBot) cleanTraitName(traitName string) string {
-	// Remove TFT15_ prefix (or any TFTxx_ prefix)
-	if strings.HasPrefix(traitName, "TFT") {
-		if underscoreIndex := strings.Index(traitName, "_"); underscoreIndex != -1 {
-			traitName = traitName[underscoreIndex+1:]
-		}
-	}
-
-	return traitName
-}
-
-// cleanChampionName removes API prefixes from champion names
-func (b *DiscordBot) cleanChampionName(championID string) string {
-	// Remove TFT15_ prefix
-	if strings.HasPrefix(championID, "TFT") {
-		if underscoreIndex := strings.Index(championID, "_"); underscoreIndex != -1 {
-			championID = championID[underscoreIndex+1:]
-		}
-	}
-	return championID
+	return prompt.String()
 }
 
 // handleLastGameCommand handles the /lastgame command
 func (b *DiscordBot) handleLastGameCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	// Acknowledge the interaction immediately
 	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
 	}); err != nil {
@@ -297,28 +214,21 @@ func (b *DiscordBot) handleLastGameCommand(s *discordgo.Session, i *discordgo.In
 		return
 	}
 
-	// Parse player parameters
-	params := ParsePlayerParams(i.ApplicationCommandData().Options)
-
-	// Look up player account and summoner info
-	playerResult, err := b.LookupPlayer(s, i, params)
+	playerResult, err := b.LookupPlayer(s, i)
 	if err != nil {
 		return // Error already sent to Discord
 	}
 
-	// Get most recent TFT match
-	matchIDs, err := riot.GetTFTMatchIDsByPUUID(playerResult.Account.PUUID, 0, 1, nil, nil)
+	matchIDs, err := riot.GetTFTMatchIDsByPUUID(playerResult.Platform, playerResult.Account.PUUID, 0, 1)
 	if err != nil {
 		b.sendError(s, i, "API Error", "Error fetching match history from Riot API")
 		return
 	}
-
 	if len(matchIDs) == 0 {
 		b.sendError(s, i, "No Games Found", fmt.Sprintf("No TFT games found for `%s`", playerResult.GetDisplayName()))
 		return
 	}
 
-	// Format and send the detailed response
 	embed := b.formatLastGame(playerResult, matchIDs[0])
 	if _, err := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
 		Embeds: &[]*discordgo.MessageEmbed{embed},
@@ -329,7 +239,6 @@ func (b *DiscordBot) handleLastGameCommand(s *discordgo.Session, i *discordgo.In
 
 // formatLastGame formats detailed info for a single TFT match
 func (b *DiscordBot) formatLastGame(playerResult *PlayerLookupResult, matchID string) *discordgo.MessageEmbed {
-	// Get detailed match data
 	match, err := riot.GetTFTMatchByID(matchID)
 	if err != nil {
 		return &discordgo.MessageEmbed{
@@ -339,15 +248,7 @@ func (b *DiscordBot) formatLastGame(playerResult *PlayerLookupResult, matchID st
 		}
 	}
 
-	// Find the player's data in the match
-	var player *riot.ParticipantDto
-	for _, participant := range match.Info.Participants {
-		if participant.PUUID == playerResult.Account.PUUID {
-			player = &participant
-			break
-		}
-	}
-
+	player := match.Participant(playerResult.Account.PUUID)
 	if player == nil {
 		return &discordgo.MessageEmbed{
 			Title:       "Error",
@@ -356,40 +257,24 @@ func (b *DiscordBot) formatLastGame(playerResult *PlayerLookupResult, matchID st
 		}
 	}
 
-	// Calculate game time and duration
 	gameTime := time.Unix(match.Info.GameCreation/1000, 0)
 	duration := int(match.Info.GameLength)
-	minutes := duration / 60
-	seconds := duration % 60
 
-	// Get placement color and emoji
-	placementEmoji := b.getPlacementEmoji(player.Placement)
-	embedColor := b.getColorByPerformance(float64(player.Placement))
-
-	// Generate AI analysis
-	analysis := b.generateGameAnalysis(player)
-
-	// Find the main carry (highest damage dealer or best unit)
-	mainCarryIcon := b.getMainCarryIcon(player.Units)
-
-	// Format key champions simply
-	keyChampions := b.formatKeyChampions(player.Units)
-
-	embed := &discordgo.MessageEmbed{
-		Title: fmt.Sprintf("%s #%d • L%d • %dm %ds", placementEmoji, player.Placement, player.Level, minutes, seconds),
-		Color: embedColor,
+	return &discordgo.MessageEmbed{
+		Title: fmt.Sprintf("%s #%d • L%d • %dm %ds", b.getPlacementEmoji(player.Placement), player.Placement, player.Level, duration/60, duration%60),
+		Color: b.getColorByPerformance(float64(player.Placement)),
 		Author: &discordgo.MessageEmbedAuthor{
 			Name:    playerResult.GetDisplayName(),
 			IconURL: playerResult.GetProfileIconURL(),
 		},
-		Description: analysis,
+		Description: b.generateGameAnalysis(match.Info.TftSetNumber, player),
 		Thumbnail: &discordgo.MessageEmbedThumbnail{
-			URL: mainCarryIcon,
+			URL: b.getMainCarryIcon(player.Units),
 		},
 		Fields: []*discordgo.MessageEmbedField{
 			{
 				Name:   "Key Champions",
-				Value:  keyChampions,
+				Value:  b.formatKeyChampions(player.Units),
 				Inline: false,
 			},
 		},
@@ -397,8 +282,6 @@ func (b *DiscordBot) formatLastGame(playerResult *PlayerLookupResult, matchID st
 			Text: fmt.Sprintf("%s • %d dmg • %d gold", gameTime.Format("Jan 2 3:04PM"), player.TotalDamageToPlayers, player.GoldLeft),
 		},
 	}
-
-	return embed
 }
 
 // getPlacementEmoji returns emoji based on placement
@@ -417,161 +300,91 @@ func (b *DiscordBot) getPlacementEmoji(placement int) string {
 	}
 }
 
-// generateGameAnalysis creates a 2-sentence AI analysis of the game
-func (b *DiscordBot) generateGameAnalysis(player *riot.ParticipantDto) string {
-	// Build descriptive analysis prompt
+// generateGameAnalysis asks the LLM for a two-sentence read of one game.
+func (b *DiscordBot) generateGameAnalysis(setNumber int, player *riot.ParticipantDto) string {
 	var prompt strings.Builder
-	prompt.WriteString("Describe this TFT Set 15 game in 1-2 short sentences. Bold key units/items. Focus on build and lobby performance:\n\n")
+	fmt.Fprintf(&prompt, "Describe this TFT Set %d game in 1-2 short sentences. Bold key units/items. Focus on build and lobby performance:\n\n", setNumber)
+	fmt.Fprintf(&prompt, "#%d/8, Lvl %d, %d dmg\n", player.Placement, player.Level, player.TotalDamageToPlayers)
 
-	// Add game result
-	prompt.WriteString(fmt.Sprintf("#%d/8, Lvl %d, %d dmg\n", player.Placement, player.Level, player.TotalDamageToPlayers))
-
-	// Add traits (prioritize gold)
-	var traitStrs []string
+	// Gold-tier traits lead: they define the comp.
+	var traits []string
 	for _, trait := range player.Traits {
-		if trait.TierCurrent > 0 {
-			cleanName := b.cleanTraitName(trait.Name)
-			if trait.Style >= 3 { // Gold traits first
-				traitStrs = append([]string{fmt.Sprintf("%s%d", cleanName, trait.TierCurrent)}, traitStrs...)
-			} else {
-				traitStrs = append(traitStrs, fmt.Sprintf("%s%d", cleanName, trait.TierCurrent))
-			}
+		if trait.TierCurrent == 0 {
+			continue
+		}
+		label := fmt.Sprintf("%s%d", analysis.CleanName(trait.Name), trait.TierCurrent)
+		if trait.Style >= 3 {
+			traits = append([]string{label}, traits...)
+		} else {
+			traits = append(traits, label)
 		}
 	}
-	if len(traitStrs) > 0 {
-		prompt.WriteString(fmt.Sprintf("Traits: %s\n", strings.Join(traitStrs, ", ")))
+	if len(traits) > 0 {
+		fmt.Fprintf(&prompt, "Traits: %s\n", strings.Join(traits, ", "))
 	}
 
-	// Add key champions with items
-	var unitStrs []string
+	var units []string
 	for _, unit := range player.Units {
-		if unit.Tier >= 2 || len(unit.Items) >= 2 {
-			cleanName := b.cleanChampionName(unit.CharacterID)
-			unitStr := fmt.Sprintf("%s★%d", cleanName, unit.Tier)
-
-			// Add items for important units
-			if len(unit.Items) > 0 {
-				var items []string
-				for _, itemID := range unit.Items {
-					if itemID > 0 {
-						items = append(items, fmt.Sprintf("%d", itemID))
-					}
-				}
-				if len(items) > 0 {
-					unitStr += fmt.Sprintf("(%s)", strings.Join(items, ","))
-				}
-			}
-			unitStrs = append(unitStrs, unitStr)
+		if unit.Tier >= 2 || len(unit.ItemNames) >= 2 {
+			units = append(units, formatUnit(unit, "%s★%d", "(%s)", ","))
 		}
 	}
-	if len(unitStrs) > 0 {
-		if len(unitStrs) > 4 {
-			unitStrs = unitStrs[:4]
-		}
-		prompt.WriteString(fmt.Sprintf("Key Units: %s\n", strings.Join(unitStrs, ", ")))
+	if len(units) > 0 {
+		fmt.Fprintf(&prompt, "Key Units: %s\n", strings.Join(units[:min(4, len(units))], ", "))
 	}
-
-	// Note: Augments not available in current API response
 
 	prompt.WriteString("\nBe concise. Bold important units/items using **bold**.")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	analysis, err := b.OpenAI.GenerateResponse(ctx, prompt.String())
+	analysisText, err := b.OpenAI.GenerateResponse(ctx, prompt.String())
 	if err != nil {
 		fmt.Printf("AI Analysis error: %v\n", err)
 		return "Analysis failed"
 	}
 
-	// Clean up response
-	analysis = strings.TrimSpace(analysis)
-	if len(analysis) > 180 {
-		analysis = analysis[:177] + "..."
+	analysisText = strings.TrimSpace(analysisText)
+	if len(analysisText) > 180 {
+		analysisText = analysisText[:177] + "..."
 	}
-
-	return analysis
+	return analysisText
 }
 
-// getMainCarryIcon finds the main carry champion (highest damage or best unit)
+// formatUnit renders a unit and its items, e.g. "Jinx★2(Deathblade,RedBuff)".
+func formatUnit(unit riot.UnitDto, nameFormat, itemsFormat, itemSeparator string) string {
+	text := fmt.Sprintf(nameFormat, analysis.CleanName(unit.CharacterID), unit.Tier)
+	if len(unit.ItemNames) == 0 {
+		return text
+	}
+	items := make([]string, len(unit.ItemNames))
+	for i, name := range unit.ItemNames {
+		items[i] = analysis.CleanName(name)
+	}
+	return text + fmt.Sprintf(itemsFormat, strings.Join(items, itemSeparator))
+}
+
+// getMainCarryIcon returns the icon of the unit the board was built around.
 func (b *DiscordBot) getMainCarryIcon(units []riot.UnitDto) string {
-	var mainCarry riot.UnitDto
-
-	// First priority: 3-star units with items (likely main carry)
-	for _, unit := range units {
-		if unit.Tier >= 3 && len(unit.Items) >= 2 {
-			if len(mainCarry.Items) < len(unit.Items) || mainCarry.Tier < unit.Tier {
-				mainCarry = unit
-			}
-		}
+	carry, ok := analysis.MainCarry(units)
+	if !ok {
+		return ""
 	}
-
-	// Second priority: any 3-star unit
-	if mainCarry.CharacterID == "" {
-		for _, unit := range units {
-			if unit.Tier >= 3 {
-				mainCarry = unit
-				break
-			}
-		}
-	}
-
-	// Fallback: highest tier unit with most items
-	if mainCarry.CharacterID == "" {
-		for _, unit := range units {
-			if unit.Tier > mainCarry.Tier || (unit.Tier == mainCarry.Tier && len(unit.Items) > len(mainCarry.Items)) {
-				mainCarry = unit
-			}
-		}
-	}
-
-	if mainCarry.CharacterID != "" {
-		cleanName := b.cleanChampionName(mainCarry.CharacterID)
-		return fmt.Sprintf("https://ddragon.leagueoflegends.com/cdn/15.17.1/img/champion/%s.png", cleanName)
-	}
-
-	return ""
+	return fmt.Sprintf("%s/champion/%s.png", ddragon, analysis.CleanName(carry.CharacterID))
 }
 
-// formatKeyChampions formats champions in a simple, readable way
+// formatKeyChampions lists up to four units, three-stars before two-stars.
 func (b *DiscordBot) formatKeyChampions(units []riot.UnitDto) string {
-	var champLines []string
-
-	// Get top champions sorted by star level
+	var champs []string
 	for tier := 3; tier >= 2; tier-- {
 		for _, unit := range units {
-			if unit.Tier == tier {
-				cleanName := b.cleanChampionName(unit.CharacterID)
-
-				// Format items simply as numbers
-				var items []string
-				for _, itemID := range unit.Items {
-					if itemID > 0 {
-						items = append(items, fmt.Sprintf("%d", itemID))
-					}
-				}
-
-				itemsText := ""
-				if len(items) > 0 {
-					itemsText = fmt.Sprintf(" [%s]", strings.Join(items, ", "))
-				}
-
-				champText := fmt.Sprintf("**%s**★%d%s", cleanName, unit.Tier, itemsText)
-				champLines = append(champLines, champText)
-
-				if len(champLines) >= 4 {
-					break
-				}
+			if unit.Tier == tier && len(champs) < 4 {
+				champs = append(champs, formatUnit(unit, "**%s**★%d", " [%s]", ", "))
 			}
 		}
-		if len(champLines) >= 4 {
-			break
-		}
 	}
-
-	if len(champLines) == 0 {
+	if len(champs) == 0 {
 		return "No key champions"
 	}
-
-	return strings.Join(champLines, " • ")
+	return strings.Join(champs, " • ")
 }

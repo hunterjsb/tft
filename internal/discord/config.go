@@ -25,7 +25,6 @@ func LoadConfig() (*Config, error) {
 		DiscordToken: os.Getenv("DISCORD_TOKEN"),
 		OpenAIToken:  os.Getenv("OPENAI_API_KEY"),
 		GuildID:      os.Getenv("GUILD_ID"),
-		ChannelID:    os.Getenv("CHANNEL_ID"),
 		MaxTokens:    maxTokens,
 		Temperature:  temperature,
 	}, nil
