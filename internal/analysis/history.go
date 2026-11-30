@@ -8,6 +8,7 @@ import (
 
 	"github.com/hunterjsb/tft/internal/meta"
 	"github.com/hunterjsb/tft/internal/riot"
+	"github.com/hunterjsb/tft/internal/static"
 )
 
 // Game is one player's result in one lobby game.
@@ -20,14 +21,16 @@ type Game struct {
 	Places    int // places the lobby had: 8, or 4 teams in Double Up
 	Level     int
 	Units     []riot.UnitDto  // the final board
+	Carries   []riot.UnitDto  // the one or two units the board was built around, main carry first
+	Style     string          // how such a board is reached: "Reroll", "Fast 8", "Fast 9"
 	Traits    []riot.TraitDto // active traits, most units first
 	HasMeta   bool            // the game's set has a comp model
 	Comp      *meta.Comp      // the meta comp the final board was; nil when none fits
 }
 
 // History lists a player's lobby games, oldest first. Boards from the
-// model's set are named after their meta comp; model may be nil.
-func History(puuid string, matches []*riot.MatchDto, model *meta.Model) []Game {
+// model's set are named after their meta comp. model and data may be nil.
+func History(puuid string, matches []*riot.MatchDto, model *meta.Model, data *static.Data) []Game {
 	sorted := slices.Clone(matches)
 	slices.SortFunc(sorted, func(a, b *riot.MatchDto) int {
 		return cmp.Compare(a.Info.GameDatetime, b.Info.GameDatetime)
@@ -56,6 +59,11 @@ func History(puuid string, matches []*riot.MatchDto, model *meta.Model) []Game {
 			game.Placement = (player.Placement + 1) / 2
 			game.Places = 4
 		}
+		game.Carries = Carries(player.Units, data)
+		game.Style = styleOf(game.Carries, func(id string) int {
+			unit, _ := data.Unit(id)
+			return unit.Cost
+		})
 		if model != nil && match.Info.TftSetCoreName == model.Set {
 			game.HasMeta = true
 			game.Comp = model.Classify(player)

@@ -124,9 +124,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.RLock()
-	model := s.model
+	model, data := s.model, s.static
 	s.mu.RUnlock()
-	games := analysis.History(s.account.PUUID, s.store.PlayerMatches(s.account.PUUID), model)
+	games := analysis.History(s.account.PUUID, s.store.PlayerMatches(s.account.PUUID), model, data)
 	v := s.buildView(games, model, r.URL.Query().Get("mode"), r.URL.Query().Get("set"))
 	renderPage(w, "page.html", v)
 }

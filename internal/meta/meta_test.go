@@ -36,7 +36,7 @@ func TestClassify(t *testing.T) {
 		Units:  []riot.UnitDto{unit("U_Yi", 3, "a", "b", "c"), unit("U_Vi", 3, "a", "b", "c"), unit("U_Unlisted", 1)},
 		Traits: []riot.TraitDto{{Name: "T_Adaptor", NumUnits: 4, TierCurrent: 3}},
 	})
-	if yi == nil || yi.Name != "Adaptor Master Yi" || yi.Style != "Reroll at 7" || yi.AvgPlace != 4.18 || len(yi.Units) != 2 || yi.Units[0] != "U_Vi" || len(yi.Named) != 2 {
+	if yi == nil || yi.Name != "Adaptor Master Yi" || yi.Style != "Reroll at 7" || yi.AvgPlace != 4.18 {
 		t.Errorf("Master Yi board classified as %+v", yi)
 	}
 	// A half-built board is still its comp, though the faint centroid is nearer.

@@ -41,9 +41,11 @@ For the current set it also names each final board after the meta comp it is clo
 
 ### Lobby
 
-http://127.0.0.1:8377/lobby puts the eight players of a lobby side by side: the live game when one is on, otherwise the last game played. For each player it fetches their last 20 games and shows the comps those boards were, each comp's share of the games ("likely to play"), how those comps level, and the recent boards with carries, items and traits. A cold lobby is about 150 requests, so the last histories arrive after the two-minute rate limit window turns over.
+http://127.0.0.1:8377/lobby puts the eight players of a lobby side by side: the live game when one is on, otherwise the last game played. For each player it fetches their last 20 games and shows which units they carry with and how often ("likely carry"), the items they usually put on the first, whether they mostly reroll or level, and their recent games as a strip of carries and places. The full boards open on request.
 
-For a finished game the forecast is the one that stood going in, shown next to what each player actually played. On eight players' histories the first pick was right about one game in five and the comp played was in the top three about two in five, so read it as tendencies, not a prediction.
+A board's carries are the one or two units holding its damage items, with a three-star favoured; a tank with three items is not a carry. This replaced MetaTFT's comp names on this page: its clustering has no comp built on Mama Beak, so those boards were scattered over three unrelated names.
+
+A cold lobby is about 150 requests, so the last histories arrive after the two-minute rate limit window turns over. For a finished game the forecast is the one that stood going in, shown next to what each player actually played; it is a read on tendencies, not a prediction.
 
 Names and icons come from [CommunityDragon](https://www.communitydragon.org/), refetched every three days. Riot's match records carry no augments, so the page has none to show.
 

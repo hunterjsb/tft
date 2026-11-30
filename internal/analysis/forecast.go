@@ -3,9 +3,6 @@ package analysis
 import (
 	"cmp"
 	"slices"
-	"strings"
-
-	"github.com/hunterjsb/tft/internal/meta"
 )
 
 // ForecastGames is how far back a forecast looks. Weighting recent games
@@ -16,80 +13,75 @@ const ForecastGames = 20
 // Forecast is what a player's recent games say they will play next.
 type Forecast struct {
 	Games   int          // games it rests on
-	Comps   []Lean       // named comps, most likely first
-	Unnamed float64      // share of boards that were no meta comp
-	Styles  []StyleShare // how their named comps level, most likely first
+	Carries []Lean       // most likely first
+	Styles  []StyleShare // most likely first
 }
 
-// Lean is how strongly recent games point at one comp.
+// Lean is how strongly recent games point at one unit as a carry.
 type Lean struct {
-	Comp     *meta.Comp
-	Share    float64 // of the games; all shares and Unnamed sum to 1
-	Games    int
-	AvgPlace float64 // over its eight-place games; 0 when there were none
+	Carry    string   // unit id
+	Share    float64  // of the games, those it was a carry in
+	Games    int      // how many that is
+	AvgPlace float64  // over its eight-place games; 0 when there were none
+	Items    []string // the three items they most often put on it
 }
 
 type StyleShare struct {
-	Style string  // "Reroll", "Fast 8", ...
-	Share float64 // of the games on a named comp
+	Style string  // "Reroll", "Fast 8", "Fast 9"
+	Share float64 // of the games with a known style
 }
 
-// Predict forecasts from a player's games, oldest first: each comp's share
-// of their last ForecastGames games. Only games from a set with a comp model
-// count.
+// Predict forecasts from a player's games, oldest first: the share of their
+// last ForecastGames games each unit was a carry in. A board with two
+// carries counts for both, so the shares can pass 1 in sum. The caller
+// passes games of one set.
 func Predict(games []Game) Forecast {
-	var f Forecast
-	leans := make(map[*meta.Comp]*Lean)
-	placed := make(map[*meta.Comp]int) // games whose place is out of eight
+	games = games[max(0, len(games)-ForecastGames):]
+	f := Forecast{Games: len(games)}
+
+	leans := make(map[string]*Lean)
+	items := make(map[string]map[string]int)
+	placed := make(map[string]int) // games whose place is out of eight
 	styles := make(map[string]float64)
-	var named float64
-	for i := len(games) - 1; i >= 0 && f.Games < ForecastGames; i-- {
-		game := games[i]
-		if !game.HasMeta {
-			continue
-		}
-		f.Games++
-		if game.Comp == nil {
-			f.Unnamed++
-		} else {
-			lean := leans[game.Comp]
+	var styled float64
+	for _, game := range games {
+		for _, carry := range game.Carries {
+			id := carry.CharacterID
+			lean := leans[id]
 			if lean == nil {
-				lean = &Lean{Comp: game.Comp}
-				leans[game.Comp] = lean
+				lean = &Lean{Carry: id}
+				leans[id] = lean
+				items[id] = make(map[string]int)
 			}
-			lean.Share++
 			lean.Games++
 			// A Double Up place is a team's, out of four.
 			if game.Places == 8 {
 				lean.AvgPlace += float64(game.Placement)
-				placed[game.Comp]++
+				placed[id]++
 			}
-			// Which level a reroll stops on follows from the carry's cost.
-			style, _, _ := strings.Cut(game.Comp.Style, " at ")
-			styles[style]++
-			named++
+			for _, item := range carry.ItemNames {
+				items[id][item]++
+			}
+		}
+		if game.Style != "" {
+			styles[game.Style]++
+			styled++
 		}
 	}
-	if f.Games == 0 {
-		return f
-	}
-	total := float64(f.Games)
 
-	f.Unnamed /= total
-	for _, lean := range leans {
-		lean.Share /= total
-		if n := placed[lean.Comp]; n > 0 {
+	for id, lean := range leans {
+		lean.Share = float64(lean.Games) / float64(f.Games)
+		if n := placed[id]; n > 0 {
 			lean.AvgPlace /= float64(n)
 		}
-		f.Comps = append(f.Comps, *lean)
+		lean.Items = usualItems(items[id], 3)
+		f.Carries = append(f.Carries, *lean)
 	}
-	slices.SortFunc(f.Comps, func(a, b Lean) int {
-		return cmp.Or(cmp.Compare(b.Share, a.Share), cmp.Compare(a.Comp.ID, b.Comp.ID))
+	slices.SortFunc(f.Carries, func(a, b Lean) int {
+		return cmp.Or(cmp.Compare(b.Games, a.Games), cmp.Compare(a.Carry, b.Carry))
 	})
-	for style, share := range styles {
-		if style != "" {
-			f.Styles = append(f.Styles, StyleShare{Style: style, Share: share / named})
-		}
+	for style, n := range styles {
+		f.Styles = append(f.Styles, StyleShare{Style: style, Share: n / styled})
 	}
 	slices.SortFunc(f.Styles, func(a, b StyleShare) int {
 		return cmp.Or(cmp.Compare(b.Share, a.Share), cmp.Compare(a.Style, b.Style))

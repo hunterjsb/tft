@@ -17,7 +17,8 @@ func put(t *testing.T, st *store.Store, n int, gameType string, queue, set, plac
 	t.Helper()
 	id := fmt.Sprintf("NA1_%d", n)
 	raw := fmt.Sprintf(`{"metadata":{"match_id":%q},"info":{"game_datetime":%d,"queue_id":%d,"tft_game_type":%q,"tft_set_number":%d,"tft_set_core_name":"TFTSet%d",
-		"participants":[{"puuid":"me","placement":%d,"level":8,"traits":[{"name":"DA_18_Brawler","num_units":4,"tier_current":2}]},{"puuid":"them","placement":8}]}}`,
+		"participants":[{"puuid":"me","placement":%d,"level":8,"traits":[{"name":"DA_18_Brawler","num_units":4,"tier_current":2}],
+			"units":[{"character_id":"DA_Vi18","tier":3,"itemNames":["DA_GuinsoosRageblade"]}]},{"puuid":"them","placement":8}]}}`,
 		id, 1_700_000_000_000+int64(n)*3_600_000, queue, gameType, set, set, placement)
 	if err := st.Put(id, []byte(raw)); err != nil {
 		t.Fatal(err)
@@ -143,11 +144,11 @@ func TestLobbyReviewsTheLastGame(t *testing.T) {
 
 	page := serve(t, server, "lobby")
 	// Two players, each with the game played and the two before it.
-	if boards := strings.Count(page, `class="board"`); boards != 6 {
-		t.Errorf("lobby page shows %d boards, want 6", boards)
+	if played, boards := strings.Count(page, `class="played"`), strings.Count(page, `class="board"`); played != 2 || boards != 4 {
+		t.Errorf("lobby page shows %d games played and %d earlier boards, want 2 and 4", played, boards)
 	}
-	if !strings.Contains(page, `<span class="lean-name">Bruisers</span>`) || strings.Count(page, "Last 2 games") != 2 {
-		t.Errorf("lobby page does not forecast Bruisers from the two earlier games for both players")
+	if !strings.Contains(page, `<span class="lean-name">Vi<`) || strings.Count(page, "last 2 games") != 2 {
+		t.Errorf("lobby page does not forecast Vi from the two earlier games")
 	}
 }
 
@@ -169,8 +170,8 @@ func TestLobbyShowsTheLiveGame(t *testing.T) {
 	}
 
 	page := serve(t, server, "lobby")
-	if strings.Count(page, "Last 3 games") != 2 || strings.Count(page, `class="board"`) != 6 {
-		t.Errorf("live lobby does not show two players with three games each")
+	if strings.Count(page, "last 3 games") != 2 || strings.Count(page, `class="board"`) != 6 || strings.Contains(page, `class="played"`) {
+		t.Errorf("live lobby does not show two players with three games each and nothing played yet")
 	}
 	if self, other := strings.Index(page, `class="card player self"`), strings.Index(page, `class="card player"`); self < 0 || other < self {
 		t.Errorf("live lobby does not put the page's own player first")

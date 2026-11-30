@@ -21,8 +21,8 @@ const (
 	scoutGames      = analysis.ForecastGames // games fetched for each player in the lobby
 	lobbyCheckEvery = 20 * time.Second       // how stale "is a game on" may be
 	leansShown      = 3
-	leanFloor       = 0.25 // share of recent games at which a player leans to a comp
-	boardsShown     = 6
+	leanFloor       = 0.25 // share of recent games at which a player leans to a carry
+	stripGames      = 6    // recent games shown at a glance, and in full on request
 	carriesShown    = 3
 )
 
@@ -46,43 +46,42 @@ type scoutStatus struct {
 type lobbyView struct {
 	Player    string
 	Title     string
-	Live      bool
 	Progress  string
 	Reload    int // seconds until the page reloads itself
-	NoModel   bool
 	Contested []contest
 	Check     string // for a finished game: how the forecast compared with what was played
+	Shown     int    // games behind each forecast
 	Players   []playerCard
 }
 
-// contest is a comp more than one player leans to.
+// contest is a carry more than one player leans to.
 type contest struct {
-	Name    string
-	Named   []namedIcon
+	Carry   unitIcon
 	Players string
 }
 
 type playerCard struct {
 	Name, Tag string
 	Self      bool
-	Note      string
+	Note      string // their main style and how many games it rests on
 	Played    *board // what they played in the finished game
 	Leans     []leanRow
-	Unnamed   string
-	Styles    string
 	Recent    []board // newest first
 }
 
 type leanRow struct {
-	Name, Share, Detail string
-	Named               []namedIcon
-	Units               []unitIcon // the comp's usual board; first lean only
+	Carry         unitIcon
+	Share, Detail string
+	Items         []icon // what they usually put on it
 }
 
+// board is one game. At a glance it is its carry and a place; in full it is
+// the three best-equipped units with their items, and the main traits.
 type board struct {
-	Place, Comp, When string
-	Carries           []unitIcon
-	Traits            []traitChip
+	Place, When, Detail string
+	Carry               unitIcon
+	Units               []unitIcon
+	Traits              []traitChip
 }
 
 type icon struct {
@@ -99,13 +98,6 @@ type unitIcon struct {
 type traitChip struct {
 	icon
 	Count int
-}
-
-// namedIcon is one of the traits or units a comp is named after.
-type namedIcon struct {
-	icon
-	Unit bool
-	Cost int
 }
 
 func (s *Server) serveLobby(w http.ResponseWriter) {
@@ -221,12 +213,11 @@ func (s *Server) lobbyView(lob *lobby) lobbyView {
 	look := catalog{data: s.static, model: s.model}
 	s.mu.RUnlock()
 
-	v := lobbyView{Player: s.account.GameName + "#" + s.account.TagLine, Reload: 30, NoModel: model == nil}
+	v := lobbyView{Player: s.account.GameName + "#" + s.account.TagLine, Reload: 30, Shown: analysis.ForecastGames}
 	if lob == nil {
 		v.Title = "No game on, and none stored yet."
 		return v
 	}
-	v.Live = lob.Live
 	switch {
 	case lob.Live && lob.When.IsZero():
 		v.Title = fmt.Sprintf("Live %s game, loading in", lob.Mode)
@@ -244,15 +235,20 @@ func (s *Server) lobbyView(lob *lobby) lobbyView {
 		v.Progress = "Some histories could not be fetched: " + scout.Err
 	}
 
-	leaning := make(map[*meta.Comp][]string)
+	// Only the set being played says anything about the next game.
+	set := 0
+	leaning := make(map[string][]string)
 	var checked, first, topThree int
 	for i, puuid := range lob.PUUIDs {
 		matches := s.store.PlayerMatches(puuid)
-		games := analysis.History(puuid, matches, model)
+		games := analysis.History(puuid, matches, model, look.data)
 		card := playerCard{Name: fmt.Sprintf("Player %d", i+1), Self: i == 0}
 		if len(matches) > 0 {
 			latest := matches[len(matches)-1].Participant(puuid)
 			card.Name, card.Tag = latest.RiotIDGameName, latest.RiotIDGameName+"#"+latest.RiotIDTagline
+		}
+		if i == 0 && len(games) > 0 {
+			set = games[len(games)-1].Set
 		}
 
 		// For a finished game the forecast is the one that stood going in, so
@@ -263,15 +259,15 @@ func (s *Server) lobbyView(lob *lobby) lobbyView {
 				played, games = &games[at], games[:at]
 			}
 		}
-		games = filter(games, func(g analysis.Game) bool { return g.HasMeta })
+		games = filter(games, func(g analysis.Game) bool { return g.Set == set })
 		forecast := analysis.Predict(games)
 
 		if played != nil {
 			row := look.board(*played)
 			card.Played = &row
-			if played.Comp != nil && len(forecast.Comps) > 0 {
+			if len(played.Carries) > 0 && len(forecast.Carries) > 0 {
 				checked++
-				at := slices.IndexFunc(forecast.Comps, func(l analysis.Lean) bool { return l.Comp == played.Comp })
+				at := slices.IndexFunc(forecast.Carries, func(l analysis.Lean) bool { return l.Carry == played.Carries[0].CharacterID })
 				if at == 0 {
 					first++
 				}
@@ -283,25 +279,18 @@ func (s *Server) lobbyView(lob *lobby) lobbyView {
 
 		card.Note = "No games this set on record"
 		if forecast.Games > 0 {
-			card.Note = fmt.Sprintf("Last %s this set", plural(forecast.Games, "game"))
+			card.Note = "last " + plural(forecast.Games, "game")
 		}
-		for n, lean := range forecast.Comps[:min(leansShown, len(forecast.Comps))] {
-			row := leanRow{
-				Name:   lean.Comp.Name,
-				Share:  percent(lean.Share),
-				Named:  look.named(lean.Comp),
-				Detail: plural(lean.Games, "game"),
-			}
+		if len(forecast.Styles) > 0 {
+			card.Note = fmt.Sprintf("%s %s · %s", forecast.Styles[0].Style, percent(forecast.Styles[0].Share), card.Note)
+		}
+		for _, lean := range forecast.Carries[:min(leansShown, len(forecast.Carries))] {
+			row := leanRow{Carry: look.unit(lean.Carry), Share: percent(lean.Share), Detail: plural(lean.Games, "game")}
 			if lean.AvgPlace > 0 {
-				row.Detail += fmt.Sprintf(", avg %.1f", lean.AvgPlace)
+				row.Detail += fmt.Sprintf(", average place %.1f", lean.AvgPlace)
 			}
-			if lean.Comp.Style != "" {
-				row.Detail = lean.Comp.Style + " · " + row.Detail
-			}
-			if n == 0 {
-				for _, id := range lean.Comp.Units {
-					row.Units = append(row.Units, look.unit(id))
-				}
+			for _, item := range lean.Items {
+				row.Items = append(row.Items, look.item(item))
 			}
 			card.Leans = append(card.Leans, row)
 			if lean.Share >= leanFloor {
@@ -309,33 +298,25 @@ func (s *Server) lobbyView(lob *lobby) lobbyView {
 				if card.Self {
 					name = "you"
 				}
-				leaning[lean.Comp] = append(leaning[lean.Comp], fmt.Sprintf("%s %s", name, percent(lean.Share)))
+				leaning[lean.Carry] = append(leaning[lean.Carry], fmt.Sprintf("%s %s", name, percent(lean.Share)))
 			}
 		}
-		if forecast.Unnamed >= 0.1 {
-			card.Unnamed = percent(forecast.Unnamed)
-		}
-		var styles []string
-		for _, style := range forecast.Styles {
-			styles = append(styles, fmt.Sprintf("%s %s", style.Style, percent(style.Share)))
-		}
-		card.Styles = strings.Join(styles, " · ")
-		for n := len(games) - 1; n >= 0 && len(card.Recent) < boardsShown; n-- {
+		for n := len(games) - 1; n >= 0 && len(card.Recent) < stripGames; n-- {
 			card.Recent = append(card.Recent, look.board(games[n]))
 		}
 		v.Players = append(v.Players, card)
 	}
 
-	for comp, players := range leaning {
+	for carry, players := range leaning {
 		if len(players) > 1 {
-			v.Contested = append(v.Contested, contest{Name: comp.Name, Named: look.named(comp), Players: strings.Join(players, ", ")})
+			v.Contested = append(v.Contested, contest{Carry: look.unit(carry), Players: strings.Join(players, ", ")})
 		}
 	}
 	slices.SortFunc(v.Contested, func(a, b contest) int {
-		return cmp.Or(cmp.Compare(strings.Count(b.Players, ","), strings.Count(a.Players, ",")), cmp.Compare(a.Name, b.Name))
+		return cmp.Or(cmp.Compare(strings.Count(b.Players, ","), strings.Count(a.Players, ",")), cmp.Compare(a.Carry.Name, b.Carry.Name))
 	})
 	if checked > 0 {
-		v.Check = fmt.Sprintf("Going into this game, the first pick was the comp played for %d of %d players, and the comp played was among the top %d for %d.",
+		v.Check = fmt.Sprintf("Going into this game, the first pick was the carry played for %d of %d players, and the carry played was among the top %d for %d.",
 			first, checked, leansShown, topThree)
 	}
 	return v
@@ -382,49 +363,34 @@ func (c catalog) item(id string) icon {
 	return icon{URL: entry.Icon, Name: c.name(id, entry, ok)}
 }
 
-func (c catalog) named(comp *meta.Comp) []namedIcon {
-	var icons []namedIcon
-	for _, id := range comp.Named {
-		if _, isTrait := c.data.Trait(id); isTrait {
-			icons = append(icons, namedIcon{icon: c.trait(id)})
-			continue
-		}
-		unit := c.unit(id)
-		icons = append(icons, namedIcon{icon: unit.icon, Unit: true, Cost: unit.Cost})
+// equipped is a unit as it stood on a board: its stars and its items.
+func (c catalog) equipped(unit riot.UnitDto) unitIcon {
+	shown := c.unit(unit.CharacterID)
+	shown.Stars = strings.Repeat("★", unit.Tier)
+	for _, item := range unit.ItemNames {
+		shown.Items = append(shown.Items, c.item(item))
 	}
-	return icons
+	return shown
 }
 
-// board is a game as one row: where it placed, what it was, and the units
-// that carried it with their items.
 func (c catalog) board(game analysis.Game) board {
-	row := board{
-		Place: ordinal(game.Placement),
-		Comp:  "No clear comp",
-		When:  game.Played.Format("Jan 2"),
-	}
-	if game.Comp != nil {
-		row.Comp = game.Comp.Name
-	}
+	row := board{Place: ordinal(game.Placement), When: game.Played.Format("Jan 2")}
 	if game.Places != 8 {
 		row.When += " · " + game.Mode
 	}
+	if len(game.Carries) > 0 {
+		row.Carry = c.equipped(game.Carries[0])
+	}
+	row.Detail = strings.TrimSpace(fmt.Sprintf("%s %s, %s, %s", row.Carry.Name, row.Carry.Stars, row.Place, row.When))
 
 	units := slices.Clone(game.Units)
 	slices.SortStableFunc(units, func(a, b riot.UnitDto) int {
 		return cmp.Or(cmp.Compare(len(b.ItemNames), len(a.ItemNames)), cmp.Compare(b.Tier, a.Tier), cmp.Compare(b.Rarity, a.Rarity))
 	})
 	for _, unit := range units[:min(carriesShown, len(units))] {
-		// An itemless unit is no carry, unless the board has nothing better.
-		if len(unit.ItemNames) == 0 && len(row.Carries) > 0 {
-			break
+		if len(unit.ItemNames) > 0 {
+			row.Units = append(row.Units, c.equipped(unit))
 		}
-		carry := c.unit(unit.CharacterID)
-		carry.Stars = strings.Repeat("★", unit.Tier)
-		for _, item := range unit.ItemNames {
-			carry.Items = append(carry.Items, c.item(item))
-		}
-		row.Carries = append(row.Carries, carry)
 	}
 	for _, trait := range game.Traits[:min(3, len(game.Traits))] {
 		row.Traits = append(row.Traits, traitChip{icon: c.trait(trait.Name), Count: trait.NumUnits})

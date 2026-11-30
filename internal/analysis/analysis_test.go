@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/hunterjsb/tft/internal/dotenv"
-	"github.com/hunterjsb/tft/internal/meta"
 	"github.com/hunterjsb/tft/internal/riot"
+	"github.com/hunterjsb/tft/internal/static"
 )
 
 func TestMain(m *testing.M) {
@@ -128,22 +128,53 @@ func TestAnalyzePlayerLive(t *testing.T) {
 	}
 }
 
-// A forecast is the player's last ForecastGames games, so a comp they have
-// moved on from drops out of it.
+// A forecast is the player's last ForecastGames games, so a carry they have
+// moved on from drops out of it; and a board counts for both of its carries.
 func TestPredictLooksAtRecentGames(t *testing.T) {
-	then, now := &meta.Comp{ID: 1, Style: "Fast 8"}, &meta.Comp{ID: 2, Style: "Reroll at 7"}
-	games := []Game{{HasMeta: true, Comp: then}, {HasMeta: true, Comp: then}}
-	for range ForecastGames - 1 {
-		games = append(games, Game{HasMeta: true, Comp: now, Placement: 2, Places: 8})
+	on := func(style string, carries ...string) Game {
+		game := Game{Style: style, Placement: 2, Places: 8}
+		for _, id := range carries {
+			game.Carries = append(game.Carries, riot.UnitDto{CharacterID: id, ItemNames: []string{"rageblade", "gunblade"}})
+		}
+		return game
 	}
-	games = append(games, Game{HasMeta: true}) // a board that was no comp
-	games = append(games, Game{Comp: then})    // a set with no model says nothing
+	games := []Game{on("Fast 8", "old"), on("Fast 8", "old")}
+	for range ForecastGames - 1 {
+		games = append(games, on("Reroll", "mama", "zyra"))
+	}
+	games = append(games, Game{}) // a board with no items has no carry
 
 	f := Predict(games)
-	if f.Games != ForecastGames || len(f.Comps) != 1 || f.Comps[0].Comp != now || f.Comps[0].AvgPlace != 2 || f.Styles[0].Style != "Reroll" {
+	if f.Games != ForecastGames || len(f.Carries) != 2 || f.Styles[0].Style != "Reroll" {
 		t.Fatalf("forecast = %+v", f)
 	}
-	if sum := f.Comps[0].Share + f.Unnamed; sum < 0.999 || sum > 1.001 {
-		t.Errorf("shares sum to %v", sum)
+	if lean := f.Carries[0]; lean.Carry != "mama" || lean.Share != 0.95 || lean.AvgPlace != 2 || len(lean.Items) != 2 {
+		t.Errorf("lean = %+v", lean)
+	}
+}
+
+// The carries are the units with the damage items, not the tank with as
+// many items and more stars. A three-star outranks a better-equipped
+// two-star, and both count: the same comp must not change its name with
+// whether its three-star was hit.
+func TestCarries(t *testing.T) {
+	data, err := static.Parse([]byte(`{"sets":{"18":{"champions":[{"apiName":"mama","cost":3},{"apiName":"mage","cost":4}]}},"items":[
+		{"apiName":"blade","tags":["AttackSpeed"]},{"apiName":"staff","tags":["AbilityPower"]},{"apiName":"plate"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	board := []riot.UnitDto{
+		{CharacterID: "tank", Tier: 3, ItemNames: []string{"plate", "plate", "plate"}},
+		{CharacterID: "mage", Tier: 2, ItemNames: []string{"staff", "staff", "staff"}},
+		{CharacterID: "mama", Tier: 3, ItemNames: []string{"blade", "blade", "plate"}},
+		{CharacterID: "holder", Tier: 2, ItemNames: []string{"blade"}},
+	}
+	match := &riot.MatchDto{Info: riot.InfoDto{Participants: []riot.ParticipantDto{{PUUID: "me", Units: board}, {PUUID: "them"}}}}
+	game := History("me", []*riot.MatchDto{match}, nil, data)[0]
+	if len(game.Carries) != 2 || game.Carries[0].CharacterID != "mama" || game.Carries[1].CharacterID != "mage" || game.Style != "Reroll" {
+		t.Errorf("carries = %+v, style %q; want mama then mage, Reroll", game.Carries, game.Style)
+	}
+	if carries := Carries(board[:1], data); len(carries) != 0 {
+		t.Errorf("a board of tank items has carries %+v", carries)
 	}
 }

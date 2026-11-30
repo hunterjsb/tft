@@ -3,12 +3,10 @@
 package meta
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -22,11 +20,9 @@ const minFit = 0.5
 // Comp is one meta comp: a cluster of similar final boards.
 type Comp struct {
 	ID       int
-	Name     string   // its defining trait and carry, e.g. "Adaptor Master Yi"
-	Named    []string // ids of the traits and units the name is made of
-	Units    []string // ids of the usual final board, cheapest unit first
-	Style    string   // how it levels: "Fast 8", "Reroll at 7", ...
-	AvgPlace float64  // over the ranked games MetaTFT sampled; 0 when unknown
+	Name     string  // MetaTFT's label: a trait and a unit, e.g. "Adaptor Master Yi"
+	Style    string  // how it levels: "Fast 8", "Reroll at 7", ...
+	AvgPlace float64 // over the ranked games MetaTFT sampled; 0 when unknown
 
 	centroid []float64
 }
@@ -127,7 +123,6 @@ func Parse(clusterInfo, compsData []byte) (*Model, error) {
 				} `json:"column_mappings"`
 				UnitLookup map[string]struct {
 					Name string `json:"name"`
-					Cost int    `json:"unit_cost"`
 				} `json:"unit_lookup"`
 				TraitLookup map[string]struct {
 					Name string `json:"name"`
@@ -150,7 +145,6 @@ func Parse(clusterInfo, compsData []byte) (*Model, error) {
 			Data struct {
 				ClusterID int `json:"cluster_id"`
 				Details   map[string]struct {
-					Units     string `json:"units_string"`
 					Levelling string `json:"levelling"`
 					Overall   struct {
 						Avg float64 `json:"avg"`
@@ -187,10 +181,8 @@ func Parse(clusterInfo, compsData []byte) (*Model, error) {
 			m.traitColumn[id] = column.Value
 		}
 	}
-	cost := make(map[string]int)
 	for id, unit := range details.UnitLookup {
 		m.names[id] = unit.Name
-		cost[id] = unit.Cost
 	}
 	for id, trait := range details.TraitLookup {
 		m.names[id] = trait.Name
@@ -210,17 +202,12 @@ func Parse(clusterInfo, compsData []byte) (*Model, error) {
 		var parts []string
 		for _, part := range cluster.Name {
 			parts = append(parts, m.display(part.Name))
-			comp.Named = append(comp.Named, part.Name)
 		}
 		comp.Name = strings.Join(parts, " ")
 
 		if stat, ok := described[strconv.Itoa(cluster.ID)]; ok {
 			comp.AvgPlace = stat.Overall.Avg
 			comp.Style = style(stat.Levelling)
-			if stat.Units != "" {
-				comp.Units = strings.Split(stat.Units, ", ")
-			}
-			slices.SortStableFunc(comp.Units, func(a, b string) int { return cmp.Compare(cost[a], cost[b]) })
 		}
 		m.Comps = append(m.Comps, comp)
 	}

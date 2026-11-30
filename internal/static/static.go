@@ -25,9 +25,10 @@ var client = &http.Client{Timeout: 2 * time.Minute}
 
 // Entry is one unit, trait or item.
 type Entry struct {
-	Name string
-	Icon string // URL of a square image
-	Cost int    // units only
+	Name   string
+	Icon   string // URL of a square image
+	Cost   int    // units only
+	Damage bool   // items only: an item a carry holds, not a tank
 }
 
 // Data looks static data up by id. A nil Data knows nothing.
@@ -63,9 +64,11 @@ func (d *Data) Item(id string) (Entry, bool) {
 func Parse(raw []byte) (*Data, error) {
 	var doc struct {
 		Items []struct {
-			ID   string `json:"apiName"`
-			Name string `json:"name"`
-			Icon string `json:"icon"`
+			ID         string   `json:"apiName"`
+			Name       string   `json:"name"`
+			Icon       string   `json:"icon"`
+			Components []string `json:"composition"`
+			Tags       []string `json:"tags"`
 		} `json:"items"`
 		Sets map[string]struct {
 			Champions []struct {
@@ -90,7 +93,7 @@ func Parse(raw []byte) (*Data, error) {
 
 	d := &Data{units: make(map[string]Entry), traits: make(map[string]Entry), items: make(map[string]Entry)}
 	for _, item := range doc.Items {
-		d.items[item.ID] = Entry{Name: item.Name, Icon: iconURL(item.Icon)}
+		d.items[item.ID] = Entry{Name: item.Name, Icon: iconURL(item.Icon), Damage: dealsDamage(item.Components, item.Tags)}
 	}
 	for _, set := range doc.Sets {
 		for _, unit := range set.Champions {
@@ -101,6 +104,31 @@ func Parse(raw []byte) (*Data, error) {
 		}
 	}
 	return d, nil
+}
+
+// dealsDamage reports whether an item marks its holder as a carry: it is
+// tagged with a damage stat, or built from damage components alone. Tank
+// items, emblems and loose components are neither.
+func dealsDamage(components, tags []string) bool {
+	for _, tag := range tags {
+		switch tag {
+		case "AttackDamage", "AbilityPower", "AttackSpeed", "CritChance":
+			return true
+		}
+	}
+	if len(components) == 0 {
+		return false
+	}
+	for _, component := range components {
+		damage := false
+		for _, kind := range []string{"BFSword", "RecurveBow", "NeedlesslyLargeRod", "TearOfTheGoddess", "SparringGloves"} {
+			damage = damage || strings.HasSuffix(component, kind)
+		}
+		if !damage {
+			return false
+		}
+	}
+	return true
 }
 
 // iconURL turns a game asset path into the PNG CommunityDragon serves for it:
