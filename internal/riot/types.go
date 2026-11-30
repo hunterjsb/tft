@@ -15,6 +15,13 @@ type Summoner struct {
 	SummonerLevel int    `json:"summonerLevel"`
 }
 
+type LeagueEntry struct {
+	QueueType    string `json:"queueType"` // "RANKED_TFT", "RANKED_TFT_DOUBLE_UP"
+	Tier         string `json:"tier"`
+	Rank         string `json:"rank"`
+	LeaguePoints int    `json:"leaguePoints"`
+}
+
 // TFT Match API Types
 
 type MatchDto struct {

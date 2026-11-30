@@ -3,9 +3,11 @@ package riot
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hunterjsb/tft/internal/dotenv"
 )
@@ -90,5 +92,69 @@ func TestDecodeActiveGame(t *testing.T) {
 	}
 	if game.PlatformID != "NA1" || len(game.Participants) != 8 || game.Participants[7].PUUID == "" {
 		t.Fatalf("decoded %+v", game)
+	}
+}
+
+// fakeClock replaces the package clock so pacing can be tested without waiting.
+func fakeClock(t *testing.T) (elapsed func() time.Duration) {
+	start := time.Unix(1_700_000_000, 0)
+	clock := start
+	realNow, realSleep := now, sleep
+	now = func() time.Time { return clock }
+	sleep = func(d time.Duration) { clock = clock.Add(d) }
+	t.Cleanup(func() { now, sleep = realNow, realSleep })
+	return func() time.Duration { return clock.Sub(start) }
+}
+
+func TestLimiterHoldsBothWindows(t *testing.T) {
+	elapsed := fakeClock(t)
+	l := &limiter{}
+
+	for range 20 {
+		l.wait()
+	}
+	if elapsed() != 0 {
+		t.Fatalf("the first 20 requests waited %v; want none", elapsed())
+	}
+	l.wait()
+	if elapsed() < time.Second {
+		t.Fatalf("the 21st request went out after %v; want at least 1s", elapsed())
+	}
+	for range 79 {
+		l.wait()
+	}
+	if elapsed() > 10*time.Second {
+		t.Fatalf("100 requests took %v; the 2-minute window should not bind yet", elapsed())
+	}
+	l.wait()
+	if elapsed() < 2*time.Minute {
+		t.Fatalf("the 101st request went out after %v; want at least 2m", elapsed())
+	}
+}
+
+func TestRateLimitedRequestRetries(t *testing.T) {
+	fakeClock(t)
+	var waited time.Duration
+	clockSleep := sleep
+	sleep = func(d time.Duration) { waited += d; clockSleep(d) }
+
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"puuid":"p"}`))
+	}))
+	defer server.Close()
+
+	var account Account
+	if err := get(server.URL, &account); err != nil || account.PUUID != "p" {
+		t.Fatalf("get = %+v, %v; want the retried answer", account, err)
+	}
+	if waited != 7*time.Second {
+		t.Fatalf("waited %v before retrying; want the 7s Riot asked for", waited)
 	}
 }

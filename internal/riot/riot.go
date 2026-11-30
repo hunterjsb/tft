@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -50,21 +52,52 @@ func regionalHost(platform string) string {
 }
 
 func get(url string, result any) error {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	body, err := getRaw(url)
 	if err != nil {
 		return err
+	}
+	return json.Unmarshal(body, result)
+}
+
+// getRaw returns a 200 answer's body, pacing itself under the rate limit.
+func getRaw(url string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
 	}
 	// The key rides in a header so a failed request's error text never carries it.
 	req.Header.Set("X-Riot-Token", os.Getenv("RIOT_API_KEY"))
 
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
+	for attempt := 1; ; attempt++ {
+		limiterFor(req.URL.Host).wait()
 
-	if resp.StatusCode != http.StatusOK {
-		return &APIError{Status: resp.StatusCode}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+
+		switch {
+		case resp.StatusCode == http.StatusOK:
+			return body, nil
+		case resp.StatusCode == http.StatusTooManyRequests && attempt < 4:
+			// Every process using the key shares Riot's count, so the local
+			// one can run behind it.
+			sleep(retryAfter(resp))
+		default:
+			return nil, &APIError{Status: resp.StatusCode}
+		}
 	}
-	return json.NewDecoder(resp.Body).Decode(result)
+}
+
+func retryAfter(resp *http.Response) time.Duration {
+	seconds, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+	if err != nil || seconds < 1 {
+		seconds = 1
+	}
+	return time.Duration(seconds) * time.Second
 }

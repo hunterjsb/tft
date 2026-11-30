@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{if .Reload}}<meta http-equiv="refresh" content="15">{{end}}
+<title>{{.Player}} · TFT</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9;
+    --surface: #ffffff;
+    --ink: #191919;
+    --ink-2: #666666;
+    --grid: #e7e7e7;
+    --axis: #c2c2c2;
+    --border: rgba(11, 11, 11, 0.10);
+    --series: #257de0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b;
+      --surface: #191919;
+      --ink: #efefef;
+      --ink-2: #9c9c9c;
+      --grid: #303030;
+      --axis: #474747;
+      --border: rgba(255, 255, 255, 0.10);
+      --series: #338ced;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 920px; margin: 0 auto; padding: 32px 20px 48px; display: grid; gap: 16px; }
+  h1 { margin: 0; font-size: 22px; font-weight: 600; }
+  h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  p { margin: 0; }
+  .muted, figcaption p, .card > p, footer { color: var(--ink-2); font-size: 13px; }
+  .ranks { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 4px; color: var(--ink-2); }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .filters label { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: 13px; }
+  select, button {
+    font: inherit; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px;
+  }
+
+  .card, .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  .card { margin: 0; padding: 18px 20px 20px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .tile { padding: 14px 16px; }
+  .tile-label { color: var(--ink-2); font-size: 13px; }
+  .tile-value { font-size: 28px; font-weight: 600; line-height: 1.2; margin-top: 2px; }
+  .tile-note { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+
+  .chart {
+    display: grid; grid-template-columns: 26px 1fr 50px; grid-template-rows: 220px 26px;
+    margin-top: 18px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums;
+  }
+  .y-axis, .x-axis, .plot { position: relative; }
+  .y-axis span { position: absolute; right: 8px; transform: translateY(-50%); }
+  .x-axis { grid-column: 2; }
+  .x-axis span { position: absolute; top: 8px; transform: translateX(-50%); white-space: nowrap; }
+  .x-axis span.start { transform: none; }
+  .x-axis span.end { transform: translateX(-100%); }
+  .plot { outline-offset: 4px; cursor: crosshair; }
+  .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .plot path {
+    fill: none; stroke: var(--series); stroke-width: 2;
+    stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke;
+  }
+  .grid, .reference { position: absolute; left: 0; right: 0; height: 1px; background: var(--grid); }
+  .reference { background: var(--axis); }
+  .dot {
+    position: absolute; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--series); box-shadow: 0 0 0 2px var(--surface); transform: translate(-50%, -50%);
+  }
+  .end-dot { left: 100%; }
+  .end-label {
+    position: absolute; left: calc(100% + 10px); transform: translateY(-50%);
+    color: var(--ink); font-weight: 600;
+  }
+  .crosshair { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--axis); }
+  .tooltip {
+    position: absolute; top: 6px; transform: translateX(12px); pointer-events: none; white-space: nowrap;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); color: var(--ink-2); z-index: 1;
+  }
+  .tooltip.flip { transform: translateX(calc(-100% - 12px)); }
+  .tooltip strong { color: var(--ink); font-weight: 600; margin-right: 4px; }
+  .tooltip .key {
+    display: inline-block; width: 12px; height: 2px; border-radius: 1px;
+    background: var(--series); vertical-align: middle; margin-right: 6px;
+  }
+
+  .bars { display: grid; gap: 8px; margin-top: 16px; font-variant-numeric: tabular-nums; }
+  .bar-row { display: flex; align-items: center; gap: 10px; }
+  .bar-name { width: 28px; color: var(--ink-2); font-size: 13px; }
+  .bar-area { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .bar { height: 12px; border-radius: 0 4px 4px 0; background: var(--series); width: calc((100% - 96px) * var(--length)); }
+  .bar-value { font-size: 13px; white-space: nowrap; }
+  .bar-value small { color: var(--ink-2); font-size: 12px; margin-left: 4px; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-weight: 500; font-size: 12px; color: var(--ink-2); padding: 6px 12px 6px 0; }
+  td { padding: 7px 12px 7px 0; border-top: 1px solid var(--grid); white-space: nowrap; }
+  td:last-child, th:last-child { padding-right: 0; }
+  td.comp { white-space: normal; color: var(--ink-2); }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
+  .empty { padding: 28px 0; color: var(--ink-2); }
+  @media (max-width: 560px) {
+    .wide-only { display: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>{{.Player}}</h1>
+    {{if .Ranks}}<p class="ranks">{{range .Ranks}}<span>{{.}}</span>{{end}}</p>{{end}}
+  </header>
+
+  <form class="filters" method="get">
+    <label>Mode
+      <select name="mode">{{range .Modes}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    </label>
+    <label>Set
+      <select name="set">{{range .Sets}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    </label>
+    <noscript><button>Apply</button></noscript>
+  </form>
+
+  {{if .NoGames}}
+  <p class="empty">No games stored for this view yet.</p>
+  {{else}}
+  <section class="tiles">
+    {{range .Tiles}}
+    <div class="tile">
+      <div class="tile-label">{{.Label}}</div>
+      <div class="tile-value">{{.Value}}</div>
+      {{if .Note}}<div class="tile-note">{{.Note}}</div>{{end}}
+    </div>
+    {{end}}
+  </section>
+
+  {{with .Chart}}
+  <figure class="card">
+    <figcaption>
+      <h2>Placement trend</h2>
+      <p>Average placement over the previous {{$.Window}} games, oldest to newest. Lower is better{{with .LobbyAvg}}; the darker rule marks the lobby average, {{.Label}}{{end}}.</p>
+    </figcaption>
+    <div class="chart">
+      <div class="y-axis">{{range .YTicks}}<span style="top: {{.Pos}}%">{{.Label}}</span>{{end}}</div>
+      <div class="plot" tabindex="0" role="img" aria-label="Line chart of average placement over the previous {{$.Window}} games. Use the left and right arrow keys to read each game; every value is also in the games table below.">
+        {{range .YTicks}}<div class="grid" style="top: {{.Pos}}%"></div>{{end}}
+        {{with .LobbyAvg}}<div class="reference" style="top: {{.Pos}}%"></div>{{end}}
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="{{.Path}}"/></svg>
+        <div class="dot end-dot" style="top: {{.EndY}}%"></div>
+        <div class="end-label" style="top: {{.EndY}}%">{{.EndLabel}}</div>
+        <div class="crosshair" hidden></div>
+        <div class="dot hover-dot" hidden></div>
+        <div class="tooltip" hidden>
+          <div><i class="key"></i><strong data-field="avg"></strong>average of the previous {{$.Window}}</div>
+          <div><strong data-field="place"></strong><span data-field="date"></span></div>
+        </div>
+      </div>
+      <div class="x-axis">{{range .XTicks}}<span{{if eq .Pos 0.0}} class="start"{{else if eq .Pos 100.0}} class="end"{{end}} style="left: {{.Pos}}%">{{.Label}}</span>{{end}}</div>
+    </div>
+    <script type="application/json" id="trend-points">{{.Points}}</script>
+  </figure>
+  {{end}}
+
+  <section class="card">
+    <h2>Placements</h2>
+    <p>Share of games finished in each place.</p>
+    <div class="bars">
+      {{range .Places}}
+      <div class="bar-row" title="{{.Label}}: {{.Count}} games, {{.Share}}">
+        <span class="bar-name">{{.Label}}</span>
+        <span class="bar-area">
+          <span class="bar" style="--length: {{.Length}}"></span>
+          <span class="bar-value">{{.Share}}<small>{{.Count}}</small></span>
+        </span>
+      </div>
+      {{end}}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Recent games</h2>
+    <table>
+      <thead><tr><th>Date</th><th>Place</th><th class="wide-only">Level</th><th>Comp</th><th>{{$.Window}}-game average</th></tr></thead>
+      <tbody>
+        {{range $i, $game := .Games}}{{if lt $i $.Recent}}
+        <tr><td>{{.Date}}</td><td>{{.Place}}</td><td class="wide-only">{{.Level}}</td><td class="comp">{{.Comp}}</td><td>{{.Avg}}</td></tr>
+        {{end}}{{end}}
+      </tbody>
+    </table>
+    {{if gt (len .Games) .Recent}}
+    <details>
+      <summary>All {{len .Games}} games</summary>
+      <table>
+        <thead><tr><th>Date</th><th>Place</th><th class="wide-only">Level</th><th>Comp</th><th>{{$.Window}}-game average</th></tr></thead>
+        <tbody>
+          {{range .Games}}
+          <tr><td>{{.Date}}</td><td>{{.Place}}</td><td class="wide-only">{{.Level}}</td><td class="comp">{{.Comp}}</td><td>{{.Avg}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </details>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if .Sync}}<footer>{{.Sync}}</footer>{{end}}
+</main>
+<script>
+(() => {
+  document.querySelectorAll('.filters select').forEach(select => {
+    select.addEventListener('change', () => select.form.submit());
+  });
+
+  const plot = document.querySelector('.plot');
+  if (!plot) return;
+  const points = JSON.parse(document.getElementById('trend-points').textContent);
+  const crosshair = plot.querySelector('.crosshair');
+  const dot = plot.querySelector('.hover-dot');
+  const tooltip = plot.querySelector('.tooltip');
+  const field = name => tooltip.querySelector(`[data-field=${name}]`);
+  let index = points.length - 1;
+
+  const show = i => {
+    index = Math.max(0, Math.min(points.length - 1, i));
+    const point = points[index];
+    crosshair.style.left = dot.style.left = tooltip.style.left = point.x + '%';
+    dot.style.top = point.y + '%';
+    field('avg').textContent = point.avg;
+    field('place').textContent = 'Placed ' + point.place;
+    field('date').textContent = point.date;
+    tooltip.classList.toggle('flip', point.x > 60);
+    crosshair.hidden = dot.hidden = tooltip.hidden = false;
+  };
+  const hide = () => { crosshair.hidden = dot.hidden = tooltip.hidden = true; };
+
+  plot.addEventListener('pointermove', event => {
+    const box = plot.getBoundingClientRect();
+    show(Math.round((event.clientX - box.left) / box.width * (points.length - 1)));
+  });
+  plot.addEventListener('pointerleave', hide);
+  plot.addEventListener('focus', () => show(index));
+  plot.addEventListener('blur', hide);
+  plot.addEventListener('keydown', event => {
+    if (event.key === 'ArrowLeft') show(index - 1);
+    else if (event.key === 'ArrowRight') show(index + 1);
+    else return;
+    event.preventDefault();
+  });
+})();
+</script>
+</body>
+</html>

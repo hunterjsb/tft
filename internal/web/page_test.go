@@ -1,0 +1,77 @@
+package web
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/hunterjsb/tft/internal/riot"
+	"github.com/hunterjsb/tft/internal/store"
+)
+
+func put(t *testing.T, st *store.Store, n int, gameType string, queue, set, placement int) {
+	t.Helper()
+	id := fmt.Sprintf("NA1_%d", n)
+	raw := fmt.Sprintf(`{"metadata":{"match_id":%q},"info":{"game_datetime":%d,"queue_id":%d,"tft_game_type":%q,"tft_set_number":%d,
+		"participants":[{"puuid":"me","placement":%d,"level":8,"traits":[{"name":"DA_18_Brawler","num_units":4,"tier_current":2}]},{"puuid":"them","placement":8}]}}`,
+		id, 1_700_000_000_000+int64(n)*3_600_000, queue, gameType, set, placement)
+	if err := st.Put(id, []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func render(t *testing.T, st *store.Store, query string) string {
+	t.Helper()
+	server := New(st, &riot.Account{PUUID: "me", GameName: "mubs", TagLine: "NA1"}, "na1")
+	recorder := httptest.NewRecorder()
+	server.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/"+query, nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /%s = %d", query, recorder.Code)
+	}
+	return recorder.Body.String()
+}
+
+// The default view is ranked games of the newest set, and every figure on
+// the page is computed from that same slice.
+func TestPageScopesEverythingToTheFilter(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range 12 {
+		put(t, st, n, "standard", 1100, 18, 1+n%4) // ranked, set 18: places 1-4 three times each
+	}
+	put(t, st, 20, "standard", 1100, 17, 8) // ranked, older set
+	put(t, st, 21, "pairs", 1160, 18, 8)    // Double Up, last team
+	// A solo PvE run has no lobby, so it must not appear as a mode.
+	if err := st.Put("NA1_22", []byte(`{"metadata":{"match_id":"NA1_22"},"info":{"game_datetime":1700090000000,"queue_id":1220,"tft_game_type":"pve","tft_set_number":18,"participants":[{"puuid":"me","placement":1}]}}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	page := render(t, st, "")
+	for _, want := range []string{
+		`<div class="tile-value">12</div>`,   // games
+		`<div class="tile-value">2.50</div>`, // average placement
+		`<div class="tile-value">100%</div>`, // top 4
+		`<div class="tile-value">25%</div>`,  // wins
+		`Brawler 4`,
+		`<path d="M`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("default page is missing %s", want)
+		}
+	}
+
+	// Double Up counts the team's place out of four.
+	if page := render(t, st, "?mode=Double+Up"); !strings.Contains(page, `<td>4th</td>`) || !strings.Contains(page, "Top 2") {
+		t.Errorf("Double Up page does not show a 4th-place team and a Top 2 tile")
+	}
+	if page := render(t, st, "?set=all"); !strings.Contains(page, `<div class="tile-value">13</div>`) {
+		t.Errorf("all-sets page does not count the older ranked game")
+	}
+	if strings.Contains(page, "1220") {
+		t.Errorf("the solo PvE game is offered as a mode")
+	}
+}
