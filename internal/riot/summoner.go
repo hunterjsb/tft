@@ -3,7 +3,7 @@ package riot
 import "fmt"
 
 func GetSummonerByPUUID(puuid string) (*Summoner, error) {
-	endpoint := fmt.Sprintf("/lol/summoner/v4/summoners/by-puuid/%s", puuid)
+	endpoint := fmt.Sprintf("/tft/summoner/v1/summoners/by-puuid/%s", puuid)
 	url := buildNA1URL(endpoint)
 
 	var summoner Summoner

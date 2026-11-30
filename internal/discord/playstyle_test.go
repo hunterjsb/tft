@@ -18,7 +18,6 @@ func TestFormatPlaystyleAnalysis(t *testing.T) {
 	}
 
 	summoner := &riot.Summoner{
-		ID:            "test-summoner-id",
 		ProfileIconID: 1234,
 		SummonerLevel: 50,
 	}

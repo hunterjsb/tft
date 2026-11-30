@@ -19,7 +19,7 @@ func init() {
 
 // buildURL constructs a Riot API URL with the given base URL and endpoint
 func buildURL(baseURL, endpoint string) string {
-	return fmt.Sprintf("%s%s?api_key=%s", baseURL, endpoint, GetAPIKey())
+	return baseURL + endpoint
 }
 
 // buildAmericasURL constructs a URL for the Americas region
@@ -46,7 +46,14 @@ func buildRegionalRoutingURL(region, endpoint string) string {
 
 // makeAPIRequest is a generic function that handles HTTP boilerplate for Riot API requests
 func makeAPIRequest(url string, result interface{}) error {
-	resp, err := http.Get(url)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	// The key rides in a header so a failed request's error text never carries it.
+	req.Header.Set("X-Riot-Token", GetAPIKey())
+
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}

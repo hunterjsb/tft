@@ -1,10 +1,8 @@
 name: Deploy to AWS
 
+# Manual only: the CodeDeploy app this targets (tft-app) no longer exists.
 on:
-  push:
-    branches:
-      - master
-      - main
+  workflow_dispatch:
 
 jobs:
   deploy:

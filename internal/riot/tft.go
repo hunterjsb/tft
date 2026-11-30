@@ -56,7 +56,7 @@ func GetTFTMatchIDsByPUUIDWithRegion(puuid, region string, start, count int, sta
 
 	url := buildRegionalRoutingURL(region, endpoint)
 	if len(query) > 0 {
-		url += "&" + query
+		url += "?" + query
 	}
 
 	var matchIDs []string

@@ -4,7 +4,7 @@
 Discord bot for feeding Teamfight Tactics data into AI agents for post-game and live analysis.
 
 ## ⚠️ [WIP] Development
-This project is in the early stages of development and currently uses a **development Riot API key** meaning it will expire every **24 hours**. If the key is not refreshed, the tests run during the `go.yml` github action will fail.
+This project is in the early stages of development. It runs on a **personal Riot API key scoped to TFT**: it does not expire, but it only reaches the `tft-*`, `account-v1` and `spectator-tft-v5` methods, so nothing under `/lol/` other than the TFT spectator will answer.
 
 ## Setup
 See `.env.example` for environment variables. They key ones are:
