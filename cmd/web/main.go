@@ -39,7 +39,7 @@ func main() {
 	}
 	log.Printf("%d matches on disk in %s", matches.Len(), *dataDir)
 
-	server := web.New(matches, &who.Account, who.Platform)
+	server := web.New(matches, &who.Account, who.Platform, filepath.Join(*dataDir, "meta"))
 	go server.Sync(context.Background())
 
 	log.Printf("serving %s#%s at http://%s", who.Account.GameName, who.Account.TagLine, *addr)

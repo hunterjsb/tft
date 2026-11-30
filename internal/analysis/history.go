@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/hunterjsb/tft/internal/meta"
 	"github.com/hunterjsb/tft/internal/riot"
 )
 
@@ -19,10 +20,13 @@ type Game struct {
 	Places    int // places the lobby had: 8, or 4 teams in Double Up
 	Level     int
 	Traits    []riot.TraitDto // active traits, most units first
+	HasMeta   bool            // the game's set has a comp model
+	Comp      *meta.Comp      // the meta comp the final board was; nil when none fits
 }
 
-// History lists a player's lobby games, oldest first.
-func History(puuid string, matches []*riot.MatchDto) []Game {
+// History lists a player's lobby games, oldest first. Boards from the
+// model's set are named after their meta comp; model may be nil.
+func History(puuid string, matches []*riot.MatchDto, model *meta.Model) []Game {
 	sorted := slices.Clone(matches)
 	slices.SortFunc(sorted, func(a, b *riot.MatchDto) int {
 		return cmp.Compare(a.Info.GameDatetime, b.Info.GameDatetime)
@@ -50,6 +54,10 @@ func History(puuid string, matches []*riot.MatchDto) []Game {
 			game.Placement = (player.Placement + 1) / 2
 			game.Places = 4
 		}
+		if model != nil && match.Info.TftSetCoreName == model.Set {
+			game.HasMeta = true
+			game.Comp = model.Classify(player)
+		}
 		for _, trait := range player.Traits {
 			if trait.TierCurrent > 0 {
 				game.Traits = append(game.Traits, trait)
@@ -61,6 +69,47 @@ func History(puuid string, matches []*riot.MatchDto) []Game {
 		games = append(games, game)
 	}
 	return games
+}
+
+// CompUse is a player's record on one meta comp.
+type CompUse struct {
+	Comp     *meta.Comp // nil gathers the boards no comp fits
+	Games    int
+	AvgPlace float64
+}
+
+// CompUses tallies the comps a player ended games on, most played first.
+// Games from a set without a comp model are left out.
+func CompUses(games []Game) []CompUse {
+	index := make(map[*meta.Comp]int)
+	var uses []CompUse
+	for _, game := range games {
+		if !game.HasMeta {
+			continue
+		}
+		i, seen := index[game.Comp]
+		if !seen {
+			i = len(uses)
+			index[game.Comp] = i
+			uses = append(uses, CompUse{Comp: game.Comp})
+		}
+		uses[i].Games++
+		uses[i].AvgPlace += float64(game.Placement)
+	}
+	for i := range uses {
+		uses[i].AvgPlace /= float64(uses[i].Games)
+	}
+	slices.SortStableFunc(uses, func(a, b CompUse) int {
+		// The unnamed boards are not one comp, so they never lead the list.
+		if (a.Comp == nil) != (b.Comp == nil) {
+			if a.Comp == nil {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(cmp.Compare(b.Games, a.Games), cmp.Compare(a.AvgPlace, b.AvgPlace))
+	})
+	return uses
 }
 
 func mode(info riot.InfoDto) string {

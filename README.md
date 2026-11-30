@@ -11,6 +11,7 @@ Teamfight Tactics analysis from the Riot API: a web page of your own match histo
 | `cmd/discordbot` | The bot's entry point |
 | `internal/riot` | Riot API client: accounts, ranks, match history, live games, rate limiting |
 | `internal/store` | Finished matches kept on disk as Riot sent them |
+| `internal/meta` | MetaTFT's comp model, and which meta comp a final board is |
 | `internal/analysis` | Game history, player and lobby profiles built from matches |
 | `internal/web` | The history page |
 | `internal/discord` | Slash commands and their embeds |
@@ -34,6 +35,8 @@ Then open http://127.0.0.1:8377. Flags: `-player name#tag` (default `mubs#NA1`),
 The first start downloads the player's whole match history, which the rate limit holds to about 50 matches a minute; the page fills in as it goes. After that it checks for new games every two minutes. Matches are kept under `~/.local/share/tft` and are never fetched twice.
 
 The page shows one mode and set at a time: games, average placement, top-4 and win rates, a rolling placement trend, the placement distribution and the list of games.
+
+For the current set it also names each final board after the meta comp it is closest to, and tallies the comps played. The comps come from [MetaTFT](https://www.metatft.com/comps), fetched once a day from the same endpoints its site uses; these are undocumented and may change.
 
 ## Run the bot
 

@@ -1,3 +1,12 @@
+{{define "comps-head"}}<thead><tr><th>Comp</th><th class="wide-only">Levels</th><th>Games</th><th>Average place</th>{{if .MetaAvg}}<th class="wide-only">MetaTFT average</th>{{end}}</tr></thead>{{end}}
+{{define "comp-row"}}
+        <tr title="{{.Units}}">
+          <td class="comp-name">{{.Name}}</td>
+          <td class="wide-only">{{.Style}}</td>
+          <td class="comp-games"><span class="bar-area"><span class="bar" style="--length: {{.Length}}"></span><span class="bar-value">{{.Games}}<small>{{.Share}}</small></span></span></td>
+          <td>{{.Avg}}</td>
+          {{if .Meta}}<td class="wide-only">{{.Meta}}</td>{{end}}
+        </tr>{{end}}
 <!doctype html>
 <html lang="en">
 <head>
@@ -113,6 +122,9 @@
   td { padding: 7px 12px 7px 0; border-top: 1px solid var(--grid); white-space: nowrap; }
   td:last-child, th:last-child { padding-right: 0; }
   td.comp { white-space: normal; color: var(--ink-2); }
+  .comp-name { white-space: normal; }
+  .comp-games { width: 36%; min-width: 150px; }
+  .comp-games .bar-area { display: flex; }
   details { margin-top: 14px; }
   summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
   .empty { padding: 28px 0; color: var(--ink-2); }
@@ -193,6 +205,26 @@
       {{end}}
     </div>
   </section>
+
+  {{with .Comps}}{{if .Rows}}
+  <section class="card">
+    <h2>Comps played</h2>
+    <p>The final board of each of {{.Games}} games, named after the closest of MetaTFT's current comps.{{if .Styles}} By how the comp levels: {{.Styles}}.{{end}}</p>
+    <table>
+      {{template "comps-head" .}}
+      <tbody>{{range $i, $row := .Rows}}{{if lt $i $.Comps.Shown}}{{template "comp-row" $row}}{{end}}{{end}}</tbody>
+    </table>
+    {{if gt (len .Rows) .Shown}}
+    <details>
+      <summary>All {{len .Rows}} comps</summary>
+      <table>
+        {{template "comps-head" .}}
+        <tbody>{{range .Rows}}{{template "comp-row" .}}{{end}}</tbody>
+      </table>
+    </details>
+    {{end}}
+  </section>
+  {{end}}{{end}}
 
   <section class="card">
     <h2>Recent games</h2>

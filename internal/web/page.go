@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hunterjsb/tft/internal/analysis"
+	"github.com/hunterjsb/tft/internal/meta"
 )
 
 //go:embed page.html
@@ -26,6 +27,7 @@ const (
 	rollingMinimum = 5  // games needed before the line starts
 	recentRows     = 15 // games listed before the full table
 	recentGames    = 20 // games behind each tile's "last 20" figure
+	compRows       = 8  // comps listed before the full table
 )
 
 type view struct {
@@ -37,6 +39,7 @@ type view struct {
 	Tiles   []tile
 	Chart   *chart
 	Places  []placeRow
+	Comps   comps
 	Games   []gameRow // newest first
 	Recent  int
 	Window  int
@@ -86,6 +89,24 @@ type placeRow struct {
 	Length float64 // bar length as a fraction of the longest bar
 }
 
+// comps is what a player ended their games on, by meta comp.
+type comps struct {
+	Rows    []compRow // most played first
+	Games   int       // games the rows cover
+	Styles  string    // share of games by how the comp levels
+	Shown   int
+	MetaAvg bool // MetaTFT's averages are comparable: the mode has eight places
+}
+
+type compRow struct {
+	Name, Style, Units string
+	Games              int
+	Share              string  // of the games covered
+	Avg                string  // the player's average place on it
+	Meta               string  // MetaTFT's average place; "" where it does not compare
+	Length             float64 // bar length as a fraction of the longest bar
+}
+
 type gameRow struct {
 	Date, Mode, Place, Comp, Avg string
 	Level                        int
@@ -96,8 +117,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	games := analysis.History(s.account.PUUID, s.store.PlayerMatches(s.account.PUUID))
-	v := s.buildView(games, r.URL.Query().Get("mode"), r.URL.Query().Get("set"))
+	s.mu.RLock()
+	model := s.model
+	s.mu.RUnlock()
+	games := analysis.History(s.account.PUUID, s.store.PlayerMatches(s.account.PUUID), model)
+	v := s.buildView(games, model, r.URL.Query().Get("mode"), r.URL.Query().Get("set"))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := pageTemplate.Execute(w, v); err != nil {
@@ -105,7 +129,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) buildView(all []analysis.Game, wantMode, wantSet string) view {
+func (s *Server) buildView(all []analysis.Game, model *meta.Model, wantMode, wantSet string) view {
 	s.mu.RLock()
 	status, ranks := s.status, s.ranks
 	s.mu.RUnlock()
@@ -170,6 +194,7 @@ func (s *Server) buildView(all []analysis.Game, wantMode, wantSet string) view {
 	v.Tiles = tiles(placements, places)
 	v.Chart = buildChart(games, rolling, places)
 	v.Places = distribution(placements, places)
+	v.Comps = compsPlayed(games, places)
 	for i := len(games) - 1; i >= 0; i-- {
 		game := games[i]
 		row := gameRow{
@@ -177,7 +202,7 @@ func (s *Server) buildView(all []analysis.Game, wantMode, wantSet string) view {
 			Mode:  game.Mode,
 			Place: ordinal(game.Placement),
 			Level: game.Level,
-			Comp:  comp(game),
+			Comp:  comp(game, model),
 		}
 		if !math.IsNaN(rolling[i]) {
 			row.Avg = fmt.Sprintf("%.2f", rolling[i])
@@ -378,10 +403,67 @@ func shortDate(t, first, last time.Time) string {
 	return t.Format("Jan 2006")
 }
 
-func comp(game analysis.Game) string {
+func compsPlayed(games []analysis.Game, places int) comps {
+	uses := analysis.CompUses(games)
+	c := comps{Shown: compRows, MetaAvg: places == 8}
+	most := 0
+	for _, use := range uses {
+		c.Games += use.Games
+		most = max(most, use.Games)
+	}
+	share := func(n int) string { return fmt.Sprintf("%.0f%%", float64(n)/float64(c.Games)*100) }
+
+	var styles []string
+	styleGames := make(map[string]int)
+	for _, use := range uses {
+		row := compRow{
+			Name:   "No clear comp",
+			Games:  use.Games,
+			Share:  share(use.Games),
+			Avg:    fmt.Sprintf("%.2f", use.AvgPlace),
+			Length: float64(use.Games) / float64(most),
+		}
+		if c.MetaAvg {
+			row.Meta = "–"
+		}
+		style := "no clear comp"
+		if comp := use.Comp; comp != nil {
+			row.Name, row.Style, row.Units = comp.Name, comp.Style, strings.Join(comp.Units, ", ")
+			if c.MetaAvg && comp.AvgPlace > 0 {
+				row.Meta = fmt.Sprintf("%.2f", comp.AvgPlace)
+			}
+			// Which level a reroll comp stops on follows from its carry's cost.
+			style, _, _ = strings.Cut(comp.Style, " at ")
+		}
+		c.Rows = append(c.Rows, row)
+		if style != "" {
+			if styleGames[style] == 0 {
+				styles = append(styles, style)
+			}
+			styleGames[style] += use.Games
+		}
+	}
+	slices.SortStableFunc(styles, func(a, b string) int { return cmp.Compare(styleGames[b], styleGames[a]) })
+	for i, style := range styles {
+		styles[i] = fmt.Sprintf("%s %s", style, share(styleGames[style]))
+	}
+	c.Styles = strings.Join(styles, ", ")
+	return c
+}
+
+// comp names a game's final board: its meta comp, or failing that its
+// biggest traits.
+func comp(game analysis.Game, model *meta.Model) string {
+	if game.Comp != nil {
+		return game.Comp.Name
+	}
 	var parts []string
 	for _, trait := range game.Traits[:min(3, len(game.Traits))] {
-		parts = append(parts, fmt.Sprintf("%s %d", analysis.CleanName(trait.Name), trait.NumUnits))
+		name, ok := model.Name(trait.Name)
+		if !ok {
+			name = analysis.CleanName(trait.Name)
+		}
+		parts = append(parts, fmt.Sprintf("%s %d", name, trait.NumUnits))
 	}
 	return strings.Join(parts, " · ")
 }
